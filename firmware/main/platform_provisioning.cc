@@ -2,6 +2,7 @@
 #include "system_info.h"
 #include "settings.h"
 #include "board.h"
+#include "sdkconfig.h"
 
 #include <esp_log.h>
 #include <esp_app_desc.h>
@@ -106,6 +107,13 @@ std::string PlatformProvisioning::GetPlatformUrl() {
 
     // Derive the bridge origin from the configured OTA URL.
     std::string ota_url = wifi_settings.GetString("ota_url");
+    if (ota_url.empty()) {
+#ifdef XIAOZHI_ENV_OTA_URL
+        ota_url = XIAOZHI_ENV_OTA_URL;
+#else
+        ota_url = CONFIG_OTA_URL;
+#endif
+    }
     auto scheme = ota_url.find("://");
     if (scheme != std::string::npos) {
         auto path = ota_url.find('/', scheme + 3);

@@ -67,6 +67,9 @@ choice BOARD_TYPE
     config BOARD_TYPE_YOLO_UNO
         bool "YOLO UNO (INMP441 + MAX98357A, shared I2S, no display)"
         depends on IDF_TARGET_ESP32S3
+    config BOARD_TYPE_ESP32_S3_N16R8_GW
+        bool "ESP32-S3 N16R8 Local Gateway (Shared I2S + 1.54 ST7789 + ESP-NOW + HTTP)"
+        depends on IDF_TARGET_ESP32S3
     config BOARD_TYPE_BREAD_COMPACT_WIFI
         bool "Breadboard (WiFi)"
         depends on IDF_TARGET_ESP32S3

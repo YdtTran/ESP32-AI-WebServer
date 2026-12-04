@@ -37,6 +37,8 @@ list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/common)
 #  BOARD_TYPE configfile
 if(CONFIG_BOARD_TYPE_YOLO_UNO)
     set(BOARD_TYPE "yolo-uno")
+elseif(CONFIG_BOARD_TYPE_ESP32_S3_N16R8_GW)
+    set(BOARD_TYPE "esp32-s3-n16r8-gw")
 elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI)
     set(BOARD_TYPE "bread-compact-wifi")
 elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_ML307)
@@ -320,6 +322,23 @@ endif()
 target_compile_definitions(${COMPONENT_LIB}
                     PRIVATE BOARD_TYPE=\"${BOARD_TYPE}\" BOARD_NAME=\"${BOARD_NAME}\"
                     )
+
+set(_env_ota_url "$ENV{PUBLIC_OTA_URL}")
+string(REPLACE "'" "" _env_ota_url "${_env_ota_url}")
+string(REPLACE "\"" "" _env_ota_url "${_env_ota_url}")
+string(STRIP "${_env_ota_url}" _env_ota_url)
+if(NOT _env_ota_url)
+    set(_host_ip "$ENV{HOST_IP}")
+    string(REPLACE "'" "" _host_ip "${_host_ip}")
+    string(REPLACE "\"" "" _host_ip "${_host_ip}")
+    string(STRIP "${_host_ip}" _host_ip)
+    if(_host_ip)
+        set(_env_ota_url "http://${_host_ip}:8005/xiaozhi/ota/")
+    endif()
+endif()
+if(_env_ota_url)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE XIAOZHI_ENV_OTA_URL=\"${_env_ota_url}\")
+endif()
 
 add_custom_command(
     OUTPUT ${LANG_HEADER}

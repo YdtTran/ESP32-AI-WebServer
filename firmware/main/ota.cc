@@ -48,10 +48,15 @@ Ota::~Ota() {
 std::string Ota::GetCheckVersionUrl() {
     Settings settings("wifi", false);
     std::string url = settings.GetString("ota_url");
-#ifdef CONFIG_BOARD_TYPE_YOLO_UNO
-    return YoloUnoOtaUrl(url, CONFIG_OTA_URL);
+#ifdef XIAOZHI_ENV_OTA_URL
+    const char* default_url = XIAOZHI_ENV_OTA_URL;
 #else
-    return url.empty() ? CONFIG_OTA_URL : url;
+    const char* default_url = CONFIG_OTA_URL;
+#endif
+#ifdef CONFIG_BOARD_TYPE_YOLO_UNO
+    return YoloUnoOtaUrl(url, default_url);
+#else
+    return url.empty() ? default_url : url;
 #endif
 }
 
