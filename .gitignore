@@ -4,6 +4,8 @@ __pycache__/
 *$py.class
 *.log
 tmp/
+*.tmp
+*.temp
 .pytest_cache/
 
 # Virtual environments & secrets
@@ -19,7 +21,10 @@ ENV/
 *.sqlite3
 *.sqlite3-wal
 *.sqlite3-shm
-deploy/platform-data/*.db*
+
+# Local bridge data and legacy backups
+/data/
+/deploy/platform-data/
 
 # Third-party subsystems & builds
 node_modules/
@@ -30,6 +35,12 @@ xiaozhi-server/
 firmware/build*
 firmware/managed_components/
 firmware/backup/
+/xiaozhi-console/dist/
+
+# Local workspace and generated exports
+/.archify/
+/.worktrees/
+/output/
 
 # Large AI Model checkpoints (Downloaded automatically via init_models.bat / init_models.sh)
 piper-models/
@@ -57,6 +68,7 @@ Thumbs.db
 .idea/
 .vscode/
 *.swp
+*~
 .gemini/
 .agents/
 openspec/
