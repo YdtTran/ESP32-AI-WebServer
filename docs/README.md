@@ -10,6 +10,8 @@ Use the [project index](../README.md#project-index) to find source code, entry p
 | Create console accounts and enroll devices | [Multi-user console and device setup](multi-user-auth.md) |
 | Run the apartment demo, simulator, or ThingsBoard RPC workflows | [ThingsBoard RPC contracts and apartment demo](thingsboard-rpc-contract.md) |
 | Set up a physical Tasmota device for the documented MQTT deployment | [Tasmota and ThingsBoard setup](tasmota-thingsboard-setup.md) |
+| Understand the 3-kit smart home hardware, ESP-NOW, and memory design | [Smart home 3-kit system architecture](smart-home-architecture.md) |
+| Preview and control the 2-story 3D smart home model | [2-story 3D smart home model](virtual-house-3d.html) |
 
 ## Archived deployment guides
 

@@ -91,20 +91,20 @@ void EspNowLinkHandle(const espnow_link_msg_t *msg);
 void EspNowLinkLoadConfig(void) {
   memset(&EspNowLink.cfg, 0, sizeof(EspNowLink.cfg));
   EspNowLink.cfg.forward = 1;
-#ifdef USE_UFS
+#ifdef USE_UFILESYS
   espnow_link_cfg_t c;
   if (TfsLoadFile(ESPNOW_LINK_CFG_FILE, (uint8_t*)&c, sizeof(c)) && (ESPNOW_LINK_CFG_MAGIC == c.magic)) {
     EspNowLink.cfg = c;
   }
-#endif  // USE_UFS
+#endif  // USE_UFILESYS
   EspNowLink.cfg.magic = ESPNOW_LINK_CFG_MAGIC;
 }
 
 void EspNowLinkSaveConfig(void) {
-#ifdef USE_UFS
+#ifdef USE_UFILESYS
   EspNowLink.cfg.magic = ESPNOW_LINK_CFG_MAGIC;
   TfsSaveFile(ESPNOW_LINK_CFG_FILE, (const uint8_t*)&EspNowLink.cfg, sizeof(EspNowLink.cfg));
-#endif  // USE_UFS
+#endif  // USE_UFILESYS
 }
 
 /*********************************************************************************************\

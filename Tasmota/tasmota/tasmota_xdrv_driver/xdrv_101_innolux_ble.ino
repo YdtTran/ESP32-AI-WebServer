@@ -184,7 +184,7 @@ void InnoLuxTask(void *arg) {
 
 void InnoLuxLoadConfig(void) {
   strlcpy(InnoLux.name, INNOLUX_BLE_NAME, sizeof(InnoLux.name));
-#ifdef USE_UFS
+#ifdef USE_UFILESYS
   char buf[33] = { 0 };
   if (TfsLoadFile(INNOLUX_CFG_FILE, (uint8_t*)buf, sizeof(buf) - 1)) {
     buf[sizeof(buf) - 1] = '\0';
@@ -192,7 +192,7 @@ void InnoLuxLoadConfig(void) {
     if (nl) { *nl = '\0'; }
     if (strlen(buf)) { strlcpy(InnoLux.name, buf, sizeof(InnoLux.name)); }
   }
-#endif  // USE_UFS
+#endif  // USE_UFILESYS
 }
 
 bool InnoLuxDisabled(void) {
@@ -294,9 +294,9 @@ void CmndInnoLuxName(void) {
     portENTER_CRITICAL(&innolux_mux);
     strlcpy(InnoLux.name, n, sizeof(InnoLux.name));
     portEXIT_CRITICAL(&innolux_mux);
-#ifdef USE_UFS
+#ifdef USE_UFILESYS
     TfsSaveFile(INNOLUX_CFG_FILE, (const uint8_t*)InnoLux.name, strlen(InnoLux.name));
-#endif  // USE_UFS
+#endif  // USE_UFILESYS
     InnoLux.reconnect = true;
   }
   ResponseCmndChar(InnoLux.name);
