@@ -4,7 +4,7 @@ import unittest
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-BOARD = ROOT / 'firmware/main/boards/yolo-uno'
+BOARD = ROOT / 'firmware/xiaozhi/main/boards/yolo-uno'
 
 
 class YoloOtaUrlTests(unittest.TestCase):

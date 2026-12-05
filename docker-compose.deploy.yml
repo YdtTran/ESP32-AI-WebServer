@@ -32,6 +32,9 @@ services:
       - THINGSBOARD_API_KEY=${THINGSBOARD_API_KEY:-}
     networks:
       - default
+    dns:
+      - 8.8.8.8
+      - 1.1.1.1
 
   xiaozhi-server:
     image: iot-xiaozhi-baseline:local

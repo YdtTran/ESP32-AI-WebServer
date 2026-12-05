@@ -4,7 +4,7 @@
 
 - `platform-bridge/` contains the FastAPI platform API, device provisioning, and console hosting.
 - `xiaozhi-console/` contains the React, TypeScript, and Tailwind frontend; reusable UI lives in `src/components/`.
-- `firmware/` contains ESP-IDF C++ firmware, board implementations, and hardware tools.
+- `firmware/` contains multiple device firmwares (`firmware/xiaozhi/` for XiaoZhi ESP-IDF C++ boards and `firmware/esp32-telemetry-node/` for the MQTT telemetry/relay node).
 - `services/`, `gateway/`, and `thingsboard-mcp/` provide AI routing and IoT integrations. `faster-whisper/` and `piper/` contain speech services.
 - `tests/` holds platform integration scripts; component-specific tests may live inside their own directories. Documentation and images are in `docs/`.
 
@@ -15,7 +15,7 @@ Run commands from the repository root unless stated otherwise:
 - For a new machine, copy `.env.example` to `.env` without overwriting an existing file; set `HOST_IP`, `API_KEY`, and `BRIDGE_SECRET`, plus any integration settings. Follow `docs/reproduce-deployment.md` for models, accounts, CPU-only and ThingsBoard setup.
 - `docker compose -p iot_assignment up -d --build` starts core services on the network required by `docker compose -f docker-compose.deploy.yml up -d --build`. Use `docker-compose.cpu.yml` as an override on machines without NVIDIA GPU support.
 - `cd xiaozhi-console && npm install && npm run dev` starts the frontend development server. Use `npm run build` to type-check and build it.
-- `cd firmware && idf.py build` builds firmware using an installed ESP-IDF and the selected target and configuration.
+- `cd firmware/xiaozhi && idf.py build` builds XiaoZhi firmware using an installed ESP-IDF and the selected target and configuration.
 - `python3 tests/test_alpha02_provisioning.py` runs the provisioning integration script against a test bridge at `localhost:8005`; it requires two pre-created test accounts and environment variables listed in the script.
 
 ## Coding Style & Naming Conventions

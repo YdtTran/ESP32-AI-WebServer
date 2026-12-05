@@ -32,9 +32,10 @@ build/
 build-*/
 thingsboard/
 xiaozhi-server/
-firmware/build*
-firmware/managed_components/
-firmware/backup/
+firmware/*/build*
+firmware/*/managed_components/
+firmware/*/backup/
+firmware/*/sdkconfig
 /xiaozhi-console/dist/
 
 # Local workspace and generated exports
