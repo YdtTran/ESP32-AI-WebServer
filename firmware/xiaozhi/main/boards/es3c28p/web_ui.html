@@ -1,0 +1,113 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <title>ES3C28P Smart Home</title>
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --bd:#334155; --fg:#f8fafc; --mut:#94a3b8; --ok:#16a34a; --off:#475569; --ac:#3b82f6; }
+    * { box-sizing:border-box; }
+    body { margin:0; padding:16px; font-family:system-ui,-apple-system,sans-serif; background:var(--bg); color:var(--fg); }
+    .wrap { max-width:720px; margin:0 auto; }
+    header { display:flex; justify-content:space-between; align-items:center; margin-bottom:16px; }
+    h1 { font-size:1.25rem; margin:0; }
+    .meta { font-size:.82rem; color:var(--mut); }
+    .grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(280px,1fr)); gap:14px; }
+    .card { background:var(--card); border:1px solid var(--bd); border-radius:12px; padding:14px; }
+    .ch { display:flex; justify-content:space-between; align-items:center; margin-bottom:8px; }
+    .ch h2 { font-size:1.05rem; margin:0; }
+    .pill { font-size:.75rem; padding:2px 9px; border-radius:999px; background:var(--off); }
+    .pill.on { background:var(--ok); }
+    .tel { font-size:.95rem; color:#93c5fd; margin-bottom:12px; }
+    .row { display:flex; justify-content:space-between; align-items:center; padding:10px 0; border-top:1px solid var(--bd); }
+    .sw { position:relative; width:48px; height:26px; display:inline-block; }
+    .sw input { opacity:0; width:0; height:0; }
+    .sl { position:absolute; inset:0; background:var(--off); border-radius:26px; cursor:pointer; transition:.2s; }
+    .sl:before { content:""; position:absolute; width:20px; height:20px; left:3px; top:3px; background:#fff; border-radius:50%; transition:.2s; }
+    input:checked + .sl { background:var(--ac); }
+    input:checked + .sl:before { transform:translateX(22px); }
+    .err { color:#fca5a5; font-size:.85rem; margin-top:10px; min-height:1.1em; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <h1>Smart Home Gateway</h1>
+      <div class="meta" id="meta">Loading...</div>
+    </header>
+    <div class="grid" id="grid"></div>
+    <div class="err" id="err"></div>
+  </div>
+  <script>
+    const LABELS = [
+      ["LED 1 (Porch)", "LED 2 (Living)", "Fan (Living)"],
+      ["LED 1 (Master)", "LED 2 (Bed 2)", "Fan (Bed 2)"]
+    ];
+    let busy = false;
+    function fmt(v, u) { return (v === null || v === undefined) ? "--.-" + u : Number(v).toFixed(1) + u; }
+    function render(data) {
+      const m = document.getElementById("meta");
+      const en = data.espnow || {};
+      m.textContent = "Up " + (data.uptime_s || 0) + "s | RX:" + (en.rx || 0) + " TX:" + (en.tx_ok || 0);
+      const grid = document.getElementById("grid");
+      grid.innerHTML = "";
+      (data.floors || []).forEach((f, fi) => {
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML =
+          '<div class="ch"><h2>Floor ' + f.floor + '</h2><span class="pill ' + (f.online ? "on" : "") + '">' +
+          (f.online ? "Online" : "Offline") + '</span></div>' +
+          '<div class="tel">Temp: ' + fmt(f.temperature, " °C") + ' &nbsp;|&nbsp; Hum: ' + fmt(f.humidity, " %") + '</div>';
+        (f.actuators || []).forEach((on, ai) => {
+          const row = document.createElement("div");
+          row.className = "row";
+          const lbl = document.createElement("span");
+          lbl.textContent = (LABELS[fi] && LABELS[fi][ai]) || ("Power" + (ai + 1));
+          const sw = document.createElement("label");
+          sw.className = "sw";
+          const cb = document.createElement("input");
+          cb.type = "checkbox";
+          cb.checked = !!on;
+          cb.onchange = () => toggle(f.floor, ai + 1, cb.checked);
+          const sl = document.createElement("span");
+          sl.className = "sl";
+          sw.append(cb, sl);
+          row.append(lbl, sw);
+          card.appendChild(row);
+        });
+        grid.appendChild(card);
+      });
+    }
+    async function refresh() {
+      if (busy) return;
+      try {
+        const r = await fetch("/api/state", { cache: "no-store" });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        render(await r.json());
+        document.getElementById("err").textContent = "";
+      } catch (e) {
+        document.getElementById("err").textContent = "Sync error: " + e.message;
+      }
+    }
+    async function toggle(floor, actuator, state) {
+      busy = true;
+      try {
+        const r = await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ floor, actuator, state })
+        });
+        if (!r.ok) throw new Error("HTTP " + r.status);
+        document.getElementById("err").textContent = "";
+      } catch (e) {
+        document.getElementById("err").textContent = "Control error: " + e.message;
+      } finally {
+        busy = false;
+        refresh();
+      }
+    }
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

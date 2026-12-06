@@ -34,6 +34,7 @@ file(GLOB BOARD_COMMON_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/boards/common/*.cc)
 list(APPEND SOURCES ${BOARD_COMMON_SOURCES})
 list(APPEND INCLUDE_DIRS ${CMAKE_CURRENT_SOURCE_DIR}/boards/common)
 
+set(BOARD_EMBED_TXTFILES "")
 #  BOARD_TYPE configfile
 if(CONFIG_BOARD_TYPE_YOLO_UNO)
     set(BOARD_TYPE "yolo-uno")
@@ -41,6 +42,7 @@ elseif(CONFIG_BOARD_TYPE_ESP32_S3_N16R8_GW)
     set(BOARD_TYPE "esp32-s3-n16r8-gw")
 elseif(CONFIG_BOARD_TYPE_ES3C28P)
     set(BOARD_TYPE "es3c28p")
+    set(BOARD_EMBED_TXTFILES "boards/es3c28p/web_ui.html")
 elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_WIFI)
     set(BOARD_TYPE "bread-compact-wifi")
 elseif(CONFIG_BOARD_TYPE_BREAD_COMPACT_ML307)
@@ -312,6 +314,7 @@ endif()
 
 idf_component_register(SRCS ${SOURCES}
                     EMBED_FILES ${LANG_SOUNDS} ${COMMON_SOUNDS}
+                    EMBED_TXTFILES ${BOARD_EMBED_TXTFILES}
                     INCLUDE_DIRS ${INCLUDE_DIRS}
                     WHOLE_ARCHIVE
                     )

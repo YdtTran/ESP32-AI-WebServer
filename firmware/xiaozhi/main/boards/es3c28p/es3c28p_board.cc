@@ -4,16 +4,26 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
+#include "espnow_coordinator.h"
+#include "house_state.h"
 #include "led/single_led.h"
-#include "bench_server.h"
+#include "local_web_server.h"
+#include "mcp_server.h"
+#include "touch_ui.h"
 
+#include <cJSON.h>
 #include <wifi_station.h>
 #include <esp_log.h>
+#include <esp_timer.h>
 #include <driver/i2c_master.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_panel_io.h>
 #include <esp_lcd_panel_ops.h>
 #include <esp_lcd_ili9341.h>
+#include <esp_lcd_touch_ft5x06.h>
+#include <esp_lvgl_port.h>
+
+#include <cmath>
 
 #define TAG "Es3c28pBoard"
 
@@ -91,6 +101,117 @@ private:
                                      });
     }
 
+    void InitializeTouch() {
+        esp_lcd_touch_handle_t tp = nullptr;
+        esp_lcd_touch_config_t tp_cfg = {
+            .x_max = DISPLAY_WIDTH,
+            .y_max = DISPLAY_HEIGHT,
+            .rst_gpio_num = TOUCH_RST_PIN,
+            .int_gpio_num = TOUCH_INT_PIN,
+            .levels = {
+                .reset = 0,
+                .interrupt = 0,
+            },
+            .flags = {
+                .swap_xy = DISPLAY_SWAP_XY,
+                // FT6336 native X axis already matches the mirrored ILI9341 panel.
+                .mirror_x = false,
+                .mirror_y = DISPLAY_MIRROR_Y,
+            },
+        };
+
+        esp_lcd_panel_io_handle_t tp_io_handle = nullptr;
+        esp_lcd_panel_io_i2c_config_t tp_io_config = ESP_LCD_TOUCH_IO_I2C_FT5x06_CONFIG();
+        tp_io_config.dev_addr = TOUCH_I2C_ADDR;
+        tp_io_config.scl_speed_hz = 400000;
+
+        ESP_ERROR_CHECK(esp_lcd_new_panel_io_i2c(codec_i2c_bus_, &tp_io_config, &tp_io_handle));
+        ESP_ERROR_CHECK(esp_lcd_touch_new_i2c_ft5x06(tp_io_handle, &tp_cfg, &tp));
+
+        const lvgl_port_touch_cfg_t touch_cfg = {
+            .disp = lv_display_get_default(),
+            .handle = tp,
+        };
+        lv_indev_t* indev = lvgl_port_add_touch(&touch_cfg);
+        if (indev != nullptr) {
+            lv_indev_add_event_cb(indev, [](lv_event_t* e) {
+                lv_indev_t* dev = static_cast<lv_indev_t*>(lv_event_get_target(e));
+                lv_point_t pt = {};
+                lv_indev_get_point(dev, &pt);
+                ESP_LOGI(TAG, "Touch pressed: x=%d y=%d", static_cast<int>(pt.x), static_cast<int>(pt.y));
+            }, LV_EVENT_PRESSED, nullptr);
+        }
+    }
+
+    void InitializeTools() {
+        auto& mcp = McpServer::GetInstance();
+
+        mcp.AddTool(
+            "smart_home.get_state",
+            "Get current temperature, humidity, online status, and light/fan states for Floor 1 and Floor 2.",
+            PropertyList(),
+            [](const PropertyList&) -> ReturnValue {
+                int64_t now_ms = esp_timer_get_time() / 1000LL;
+                HouseStateSnapshot snap = HouseState::GetInstance().GetSnapshot(now_ms);
+                cJSON* root = cJSON_CreateObject();
+                cJSON* floors = cJSON_AddArrayToObject(root, "floors");
+                for (int i = 0; i < HouseState::kFloorCount; ++i) {
+                    const FloorState& f = snap.floors[i];
+                    cJSON* obj = cJSON_CreateObject();
+                    cJSON_AddNumberToObject(obj, "floor", i + 1);
+                    cJSON_AddBoolToObject(obj, "online", f.online);
+                    if (!std::isnan(f.temperature)) {
+                        cJSON_AddNumberToObject(obj, "temperature", std::round(f.temperature * 10.0) / 10.0);
+                    }
+                    if (!std::isnan(f.humidity)) {
+                        cJSON_AddNumberToObject(obj, "humidity", std::round(f.humidity * 10.0) / 10.0);
+                    }
+                    cJSON_AddBoolToObject(obj, "power1", f.actuators[0]);
+                    cJSON_AddBoolToObject(obj, "power2", f.actuators[1]);
+                    cJSON_AddBoolToObject(obj, "power3", f.actuators[2]);
+                    cJSON_AddItemToArray(floors, obj);
+                }
+                char* raw = cJSON_PrintUnformatted(root);
+                cJSON_Delete(root);
+                std::string out = raw ? raw : "{}";
+                if (raw) {
+                    cJSON_free(raw);
+                }
+                return out;
+            });
+
+        mcp.AddTool(
+            "smart_home.set_device",
+            "Control a smart home device over ESP-NOW. "
+            "floor: 1 (Floor 1: 1=porch light, 2=living room lamp, 3=living room fan) or "
+            "2 (Floor 2: 1=master light, 2=bedroom 2 light, 3=bedroom 2 fan); device: 1..3; state: true/false.",
+            PropertyList({
+                Property("floor", kPropertyTypeInteger, 1, 2),
+                Property("device", kPropertyTypeInteger, 1, 3),
+                Property("state", kPropertyTypeBoolean),
+            }),
+            [](const PropertyList& props) -> ReturnValue {
+                int floor = props["floor"].value<int>();
+                int device = props["device"].value<int>();
+                bool state = props["state"].value<bool>();
+                bool sent = EspNowCoordinator::GetInstance().SetActuator(floor - 1, device - 1, state);
+
+                cJSON* root = cJSON_CreateObject();
+                cJSON_AddBoolToObject(root, "ok", true);
+                cJSON_AddBoolToObject(root, "sent", sent);
+                cJSON_AddNumberToObject(root, "floor", floor);
+                cJSON_AddNumberToObject(root, "device", device);
+                cJSON_AddBoolToObject(root, "state", state);
+                char* raw = cJSON_PrintUnformatted(root);
+                cJSON_Delete(root);
+                std::string out = raw ? raw : "{\"ok\":true}";
+                if (raw) {
+                    cJSON_free(raw);
+                }
+                return out;
+            });
+    }
+
     void InitializeButtons() {
         boot_button_.OnClick([this]() {
             auto& app = Application::GetInstance();
@@ -106,6 +227,9 @@ public:
         InitializeCodecI2c();
         InitializeSpi();
         InitializeLcdDisplay();
+        InitializeTouch();
+        TouchUi::GetInstance().Init([this]() { ResetWifiConfiguration(); });
+        InitializeTools();
         InitializeButtons();
         GetBacklight()->RestoreBrightness();
     }
@@ -131,13 +255,26 @@ public:
             AUDIO_I2S_GPIO_MCLK, AUDIO_I2S_GPIO_BCLK, AUDIO_I2S_GPIO_WS,
             AUDIO_I2S_GPIO_DOUT, AUDIO_I2S_GPIO_DIN,
             AUDIO_CODEC_PA_PIN, AUDIO_CODEC_ES8311_ADDR, true, true);
+        static bool gain_set = false;
+        if (!gain_set) {
+            audio_codec.SetInputGain(42.0f);
+            gain_set = true;
+        }
         return &audio_codec;
+    }
+
+    void SetPowerSaveMode(bool enabled) override {
+        // Keep WIFI_PS_NONE so ESP-NOW RX and port-80 HTTP never sleep between beacons.
+        (void)enabled;
+        WifiBoard::SetPowerSaveMode(false);
     }
 
     void StartNetwork() override {
         WifiBoard::StartNetwork();
         if (!wifi_config_mode_) {
-            BenchServer::GetInstance().Start();
+            WifiBoard::SetPowerSaveMode(false);
+            EspNowCoordinator::GetInstance().Start();
+            LocalWebServer::GetInstance().Start();
         }
     }
 };

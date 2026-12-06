@@ -48,4 +48,8 @@
 
 #define DISPLAY_SPI_SCLK_HZ     (40 * 1000 * 1000)
 
+#define TOUCH_I2C_ADDR          0x38
+#define TOUCH_INT_PIN           GPIO_NUM_17
+#define TOUCH_RST_PIN           GPIO_NUM_18
+
 #endif // _BOARD_CONFIG_H_

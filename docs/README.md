@@ -27,6 +27,7 @@ The guides below describe the earlier standalone gateway topology on port 8080. 
 | Document | Scope |
 | --- | --- |
 | [Alpha 0.2 provisioning specification](spec-alpha-0.2.md) | Design record for ESP32 device provisioning. |
+| [ES3C28P LCD gateway firmware handoff plan](es3c28p-lcd-firmware-handoff.md) | Phased implementation and verification plan for the custom `ES3C28P` LCD firmware. |
 | [Tasmota MCP session handoff](tasmota-mcp-session-handoff.md) | Work completed and outstanding at the end of that session. |
 | [Deployment implementation plan](superpowers/plans/2026-11-18-reproduce-deployment.md) | Planning record for source-based deployment. |
 
