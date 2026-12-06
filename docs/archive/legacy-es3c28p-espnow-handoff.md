@@ -1,6 +1,8 @@
-# ES3C28P LCD gateway firmware handoff plan
+# ES3C28P LCD gateway firmware handoff plan (Archived)
 
-This handoff plan guides engineers finishing the custom ESP-IDF firmware for the `ES3C28P` 2.8-inch LCD gateway (`firmware/xiaozhi/main/boards/es3c28p/`). Use it together with the [Smart home 3-kit system architecture](smart-home-architecture.md) to implement touch control, ESP-NOW coordination with the two Tasmota floor nodes, and the local port-80 Webserver without eroding voice-session SRAM headroom.
+> **Archived historical record:** This document describes the retired ESP-NOW 3-kit coordinator architecture. For the active Wi-Fi MQTT + PC Local IoT Gateway + standalone `ES3C28P` design, see [Smart home system architecture](../smart-home-architecture.md).
+
+This handoff plan guided the earlier custom ESP-IDF firmware for the `ES3C28P` 2.8-inch LCD gateway (`firmware/xiaozhi/main/boards/es3c28p/`).
 
 ## Current state and baseline
 

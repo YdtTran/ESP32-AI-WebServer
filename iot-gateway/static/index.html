@@ -1,0 +1,1004 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>IoT Gateway cục bộ — Giám sát và điều khiển</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=Geist+Mono:wght@400;500&display=swap" rel="stylesheet" />
+  <style>
+    :root {
+      --bg: #f4f2ed;
+      --surface: #ffffff;
+      --surface-subtle: #ebe8e1;
+      --ink: #0a0a0a;
+      --muted: #55514c;
+      --line: rgba(10, 10, 10, 0.13);
+      --accent: #256f82;
+      --accent-ink: #ffffff;
+      --danger: #9e2a2b;
+      --r-sm: 4px;
+      --r-md: 6px;
+      --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+      --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", Menlo, Consolas, monospace;
+      --ease: cubic-bezier(0.2, 0.7, 0.2, 1);
+    }
+
+    * { box-sizing: border-box; }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 14px;
+      line-height: 1.5;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    .mono {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    .num {
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* Top bar */
+    .topbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--line);
+    }
+
+    .wrap {
+      max-width: 1280px;
+      margin: 0 auto;
+      padding: 0 32px;
+    }
+
+    .topbar__inner {
+      min-height: 56px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px 24px;
+      padding: 10px 0;
+    }
+
+    .brand {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 6px 14px;
+    }
+
+    .brand h1 {
+      margin: 0;
+      font-size: 16px;
+      font-weight: 600;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+
+    .brand__meta {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .status-strip {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 10px 20px;
+      font-size: 13px;
+      color: var(--ink);
+    }
+
+    .conn-item {
+      display: inline-flex;
+      align-items: center;
+      gap: 7px;
+      white-space: nowrap;
+    }
+
+    .sq {
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      background: var(--muted);
+      flex-shrink: 0;
+    }
+
+    .sq.is-ok { background: var(--accent); }
+    .sq.is-err { background: var(--danger); }
+
+    .counters {
+      color: var(--muted);
+      padding-left: 14px;
+      border-left: 1px solid var(--line);
+      white-space: nowrap;
+    }
+
+    /* Workspace */
+    .workspace {
+      padding-top: 20px;
+      padding-bottom: 28px;
+      display: grid;
+      gap: 20px;
+    }
+
+    /* Inline notice bar */
+    .notice {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--accent);
+      border-radius: var(--r-md);
+      padding: 10px 14px;
+      font-size: 13px;
+    }
+
+    .notice.is-visible { display: flex; }
+    .notice.is-error {
+      border-left-color: var(--danger);
+      color: var(--danger);
+    }
+
+    .notice__close {
+      background: transparent;
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      color: var(--ink);
+      font-family: var(--font-sans);
+      font-size: 13px;
+      font-weight: 500;
+      height: 28px;
+      padding: 0 10px;
+      cursor: pointer;
+      transition: transform 140ms var(--ease), background-color 140ms var(--ease);
+    }
+
+    .notice__close:hover { background: var(--surface-subtle); transform: translateY(-1px); }
+    .notice__close:active { transform: translateY(0); }
+
+    /* Grids */
+    .nodes-grid,
+    .bottom-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 20px;
+      align-items: stretch;
+    }
+
+    /* Panels (strictly 2 levels: page ground -> panel) */
+    .panel {
+      background: var(--surface);
+      border: 1px solid var(--line);
+      border-radius: var(--r-md);
+      padding: 18px 20px;
+      display: flex;
+      flex-direction: column;
+      min-width: 0;
+    }
+
+    .panel__head {
+      display: flex;
+      justify-content: space-between;
+      align-items: flex-start;
+      gap: 12px;
+      padding-bottom: 14px;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .panel__title {
+      margin: 0;
+      font-size: 15px;
+      font-weight: 600;
+      letter-spacing: -0.015em;
+      color: var(--ink);
+    }
+
+    .panel__sub {
+      margin-top: 3px;
+      font-size: 13px;
+      color: var(--muted);
+      word-break: break-word;
+    }
+
+    .state-flag {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      font-size: 13px;
+      font-weight: 500;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .state-flag.is-err { color: var(--danger); }
+
+    /* Sensor row: 3 columns separated by 1px vertical hairlines */
+    .sensor-row {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      border-bottom: 1px solid var(--line);
+    }
+
+    .sensor-cell {
+      padding: 12px 14px 12px 0;
+    }
+
+    .sensor-cell + .sensor-cell {
+      padding-left: 14px;
+      border-left: 1px solid var(--line);
+    }
+
+    .sensor-cell:last-child {
+      padding-right: 0;
+    }
+
+    .sensor-cell__label {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .sensor-cell__val {
+      margin-top: 2px;
+      font-size: 22px;
+      font-weight: 500;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+      white-space: nowrap;
+    }
+
+    /* Relay list */
+    .rows {
+      display: flex;
+      flex-direction: column;
+    }
+
+    .relay-row {
+      min-height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 6px 0;
+      border-bottom: 1px solid var(--line);
+    }
+
+    .relay-row__info {
+      display: flex;
+      align-items: baseline;
+      flex-wrap: wrap;
+      gap: 4px 10px;
+      min-width: 0;
+    }
+
+    .relay-row__name {
+      font-size: 14px;
+      font-weight: 500;
+      color: var(--ink);
+    }
+
+    .relay-row__ch {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    /* Controls */
+    button, select {
+      font-family: var(--font-sans);
+      font-size: 13px;
+    }
+
+    .btn-toggle {
+      height: 36px;
+      min-width: 102px;
+      padding: 0 12px;
+      border-radius: var(--r-sm);
+      border: 1px solid var(--line);
+      background: var(--surface);
+      color: var(--ink);
+      font-weight: 500;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      gap: 7px;
+      white-space: nowrap;
+      transition: transform 140ms var(--ease), background-color 140ms var(--ease), border-color 140ms var(--ease);
+    }
+
+    .btn-toggle:hover:not(:disabled) {
+      background: var(--surface-subtle);
+      transform: translateY(-1px);
+    }
+
+    .btn-toggle:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .btn-toggle:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    .btn-toggle.is-on {
+      border-color: var(--accent);
+      background: rgba(37, 111, 130, 0.08);
+      color: var(--ink);
+    }
+
+    .btn-toggle__dot {
+      width: 6px;
+      height: 6px;
+      border-radius: 1px;
+      background: var(--muted);
+    }
+
+    .btn-toggle.is-on .btn-toggle__dot {
+      background: var(--accent);
+    }
+
+    /* OTA footer row */
+    .ota-row {
+      margin-top: auto;
+      padding-top: 12px;
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px 12px;
+    }
+
+    .ota-row__info {
+      font-size: 13px;
+      color: var(--muted);
+    }
+
+    .ota-row__info strong {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .ota-row__err {
+      color: var(--danger);
+      margin-left: 6px;
+    }
+
+    .ota-row__controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    .select-ctl {
+      height: 36px;
+      padding: 0 10px;
+      border: 1px solid var(--line);
+      border-radius: var(--r-sm);
+      background: var(--surface);
+      color: var(--ink);
+    }
+
+    .btn-primary {
+      height: 36px;
+      padding: 0 14px;
+      border: 1px solid var(--accent);
+      border-radius: var(--r-sm);
+      background: var(--accent);
+      color: var(--accent-ink);
+      font-weight: 500;
+      cursor: pointer;
+      white-space: nowrap;
+      transition: transform 140ms var(--ease), opacity 140ms var(--ease);
+    }
+
+    .btn-primary:hover:not(:disabled) {
+      transform: translateY(-1px);
+      opacity: 0.94;
+    }
+
+    .btn-primary:active:not(:disabled) {
+      transform: translateY(0);
+    }
+
+    .btn-primary:disabled {
+      opacity: 0.6;
+      cursor: wait;
+    }
+
+    button:focus-visible,
+    select:focus-visible {
+      outline: 2px solid var(--accent);
+      outline-offset: 2px;
+    }
+
+    /* Bottom tables & log */
+    .table-wrap {
+      width: 100%;
+      overflow-x: auto;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+
+    th, td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--line);
+      text-align: left;
+      vertical-align: top;
+    }
+
+    th:first-child, td:first-child { padding-left: 0; }
+    th:last-child, td:last-child { padding-right: 0; }
+
+    th {
+      color: var(--muted);
+      font-weight: 500;
+    }
+
+    th.num-col, td.num-col {
+      text-align: right;
+      white-space: nowrap;
+    }
+
+    tr:last-child td {
+      border-bottom: 0;
+    }
+
+    .log-list {
+      max-height: 220px;
+      overflow-y: auto;
+      margin-top: 2px;
+    }
+
+    .log-item {
+      display: grid;
+      grid-template-columns: 70px 88px minmax(0, 1fr);
+      gap: 10px;
+      padding: 7px 0;
+      border-bottom: 1px solid var(--line);
+      font-size: 13px;
+      align-items: baseline;
+    }
+
+    .log-item:last-child {
+      border-bottom: 0;
+    }
+
+    .log-item__time {
+      color: var(--muted);
+    }
+
+    .log-item__src {
+      color: var(--ink);
+      font-weight: 500;
+    }
+
+    .log-item__msg {
+      color: var(--ink);
+      word-break: break-word;
+    }
+
+    .log-item.is-err .log-item__src,
+    .log-item.is-err .log-item__msg {
+      color: var(--danger);
+    }
+
+    .empty-msg {
+      padding: 18px 0;
+      color: var(--muted);
+      font-size: 13px;
+    }
+
+    @media (max-width: 900px) {
+      .nodes-grid,
+      .bottom-grid {
+        grid-template-columns: 1fr;
+      }
+      .counters {
+        padding-left: 0;
+        border-left: 0;
+      }
+    }
+
+    @media (max-width: 640px) {
+      .wrap {
+        padding: 0 16px;
+      }
+      .panel {
+        padding: 14px 16px;
+      }
+      .sensor-cell__val {
+        font-size: 19px;
+      }
+      .ota-row__controls {
+        width: 100%;
+      }
+      .select-ctl {
+        flex: 1;
+        min-width: 0;
+      }
+      .log-item {
+        grid-template-columns: 64px 76px minmax(0, 1fr);
+        gap: 8px;
+      }
+      th, td {
+        padding: 8px 4px;
+      }
+      th:nth-child(2),
+      td:nth-child(2) {
+        display: none;
+      }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="wrap topbar__inner">
+      <div class="brand">
+        <h1>IoT Gateway cục bộ</h1>
+        <span class="brand__meta mono" id="gw-meta">Đang kết nối…</span>
+      </div>
+      <div class="status-strip">
+        <span class="conn-item"><span class="sq" id="sq-mqtt"></span><span id="lbl-mqtt">Mosquitto :1883</span></span>
+        <span class="conn-item"><span class="sq" id="sq-coreiot"></span><span id="lbl-coreiot">CoreIOT Cloud</span></span>
+        <span class="counters mono" id="gw-counters">RX 0 · TX 0 · RPC 0</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="wrap workspace">
+    <div class="notice" id="notice-bar" role="status" aria-live="polite">
+      <span id="notice-text"></span>
+      <button type="button" class="notice__close" id="notice-close">Đóng</button>
+    </div>
+
+    <section class="nodes-grid" id="nodes-grid" aria-label="Thiết bị cục bộ"></section>
+
+    <section class="bottom-grid" aria-label="Đo đạc và nhật ký">
+      <article class="panel">
+        <div class="panel__head">
+          <div>
+            <h2 class="panel__title">Đo đạc hiệu năng — Chương 4</h2>
+            <div class="panel__sub">Thống kê độ trễ và thời gian thực thi thu thập trực tiếp trên Gateway</div>
+          </div>
+        </div>
+        <div class="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>Chỉ số đo</th>
+                <th class="num-col">Mẫu</th>
+                <th class="num-col">Nhỏ nhất</th>
+                <th class="num-col">Trung bình</th>
+                <th class="num-col">Lớn nhất</th>
+              </tr>
+            </thead>
+            <tbody id="metrics-body"></tbody>
+          </table>
+        </div>
+      </article>
+
+      <article class="panel">
+        <div class="panel__head">
+          <div>
+            <h2 class="panel__title">Nhật ký bản tin trực tiếp</h2>
+            <div class="panel__sub">Luồng gói tin ESP32, Mosquitto, CoreIOT RPC và OTA mới nhất</div>
+          </div>
+        </div>
+        <div class="log-list" id="logs-box"></div>
+      </article>
+    </section>
+  </main>
+
+  <script>
+    const RELAY_LABELS = {
+      porchLightOn: "Đèn hiên",
+      livingRoomLampOn: "Đèn phòng khách",
+      livingRoomFanOn: "Quạt trần phòng khách",
+      masterLightOn: "Đèn phòng ngủ chính",
+      bedroom2LightOn: "Đèn bàn phòng ngủ 2",
+      bedroom2FanOn: "Quạt trần phòng ngủ 2",
+    };
+
+    const OTA_STATE_LABELS = {
+      IDLE: "Sẵn sàng",
+      DOWNLOADING: "Đang tải từ CoreIOT…",
+      VERIFIED: "Đã kiểm tra SHA256",
+      UPDATING: "Đang nạp OTA…",
+      UPDATED: "Đã cập nhật",
+      FAILED: "Cập nhật lỗi",
+    };
+
+    const METRIC_META = {
+      local_cmd_rtt_ms: { label: "Độ trễ điều khiển cục bộ", unit: "\u00a0ms" },
+      coreiot_rpc_rtt_ms: { label: "Độ trễ RPC qua CoreIOT", unit: "\u00a0ms" },
+      uplink_interval_ms: { label: "Chu kỳ nhận telemetry", unit: "\u00a0ms" },
+      ota_duration_s: { label: "Thời gian cập nhật OTA", unit: "\u00a0s" },
+    };
+
+    const nodeViews = new Map();
+    const pendingRelays = new Set();
+    let pkgSignature = "";
+
+    const noticeBar = document.getElementById("notice-bar");
+    const noticeText = document.getElementById("notice-text");
+    document.getElementById("notice-close").addEventListener("click", () => {
+      noticeBar.classList.remove("is-visible", "is-error");
+    });
+
+    function showNotice(msg, isError = false) {
+      noticeText.textContent = msg;
+      noticeBar.classList.add("is-visible");
+      noticeBar.classList.toggle("is-error", isError);
+    }
+
+    function fmtVal(v, unit = "") {
+      if (v === null || v === undefined || v === "") return "—";
+      return `${v}${unit}`;
+    }
+
+    function buildNodeCard(node, packages) {
+      const card = document.createElement("article");
+      card.className = "panel";
+
+      const head = document.createElement("div");
+      head.className = "panel__head";
+
+      const headLeft = document.createElement("div");
+      const titleEl = document.createElement("h2");
+      titleEl.className = "panel__title";
+      const subEl = document.createElement("div");
+      subEl.className = "panel__sub mono";
+      headLeft.append(titleEl, subEl);
+
+      const statusFlag = document.createElement("span");
+      statusFlag.className = "state-flag";
+      const statusSq = document.createElement("span");
+      statusSq.className = "sq";
+      const statusTxt = document.createElement("span");
+      statusFlag.append(statusSq, statusTxt);
+
+      head.append(headLeft, statusFlag);
+
+      // 3-column sensor bar
+      const sensorRow = document.createElement("div");
+      sensorRow.className = "sensor-row";
+      const sensorDefs = [
+        { key: "temp", label: "Nhiệt độ (I2C)" },
+        { key: "hum", label: "Độ ẩm (I2C)" },
+        { key: "lux", label: "Độ rọi (BLE)" },
+      ];
+      const sensorEls = {};
+      for (const def of sensorDefs) {
+        const cell = document.createElement("div");
+        cell.className = "sensor-cell";
+        const lbl = document.createElement("div");
+        lbl.className = "sensor-cell__label";
+        lbl.textContent = def.label;
+        const val = document.createElement("div");
+        val.className = "sensor-cell__val num";
+        val.textContent = "—";
+        cell.append(lbl, val);
+        sensorRow.appendChild(cell);
+        sensorEls[def.key] = val;
+      }
+
+      // Relay rows
+      const rows = document.createElement("div");
+      rows.className = "rows";
+      const relayEls = {};
+      for (let idx = 1; idx <= 3; idx++) {
+        const row = document.createElement("div");
+        row.className = "relay-row";
+
+        const info = document.createElement("div");
+        info.className = "relay-row__info";
+        const nameEl = document.createElement("span");
+        nameEl.className = "relay-row__name";
+        const chEl = document.createElement("span");
+        chEl.className = "relay-row__ch mono";
+        chEl.textContent = `Power${idx}`;
+        info.append(nameEl, chEl);
+
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "btn-toggle";
+        const btnSq = document.createElement("span");
+        btnSq.className = "btn-toggle__dot";
+        const btnTxt = document.createElement("span");
+        btn.append(btnSq, btnTxt);
+
+        btn.addEventListener("click", () => handleRelayClick(node.topic, idx));
+
+        row.append(info, btn);
+        rows.appendChild(row);
+        relayEls[idx] = { nameEl, btn, btnTxt, currentState: false };
+      }
+
+      // OTA footer row
+      const otaRow = document.createElement("div");
+      otaRow.className = "ota-row";
+
+      const otaInfo = document.createElement("div");
+      otaInfo.className = "ota-row__info";
+      const fwVerEl = document.createElement("strong");
+      fwVerEl.className = "mono";
+      const otaStateEl = document.createElement("span");
+      const otaErrEl = document.createElement("span");
+      otaErrEl.className = "ota-row__err";
+      otaInfo.append("Firmware ", fwVerEl, " · ", otaStateEl, otaErrEl);
+
+      const otaCtl = document.createElement("div");
+      otaCtl.className = "ota-row__controls";
+      const selectEl = document.createElement("select");
+      selectEl.className = "select-ctl mono";
+      selectEl.setAttribute("aria-label", `Chọn bản firmware OTA cho ${node.topic}`);
+      const otaBtn = document.createElement("button");
+      otaBtn.type = "button";
+      otaBtn.className = "btn-primary";
+      otaBtn.textContent = "Cập nhật OTA";
+      otaBtn.addEventListener("click", () => handleOtaClick(node.topic));
+      otaCtl.append(selectEl, otaBtn);
+
+      otaRow.append(otaInfo, otaCtl);
+      card.append(head, sensorRow, rows, otaRow);
+
+      const view = {
+        card,
+        titleEl,
+        subEl,
+        statusFlag,
+        statusSq,
+        statusTxt,
+        sensorEls,
+        relayEls,
+        fwVerEl,
+        otaStateEl,
+        otaErrEl,
+        selectEl,
+        otaBtn,
+      };
+      syncPackageOptions(selectEl, packages);
+      return view;
+    }
+
+    function syncPackageOptions(selectEl, packages) {
+      const prev = selectEl.value;
+      selectEl.textContent = "";
+      for (const p of packages || []) {
+        const opt = document.createElement("option");
+        opt.value = `${p.title}|${p.version}`;
+        opt.textContent = `v${p.version} · ${p.title}`;
+        selectEl.appendChild(opt);
+      }
+      if (prev && Array.from(selectEl.options).some(o => o.value === prev)) {
+        selectEl.value = prev;
+      } else if (selectEl.options.length > 0) {
+        selectEl.selectedIndex = selectEl.options.length - 1;
+      }
+    }
+
+    function updateNodeCard(view, node, packages, pkgChanged) {
+      const label = node.floor ? `Tầng ${node.floor} (${node.topic})` : node.label;
+      view.titleEl.textContent = label;
+      const rssiTxt = node.rssi !== null && node.rssi !== undefined ? `RSSI ${node.rssi}%` : "RSSI —";
+      view.subEl.textContent = `${node.device_name} · ${node.ip_address || "—"} · ${rssiTxt}`;
+
+      view.statusFlag.className = "state-flag" + (node.online ? "" : " is-err");
+      view.statusSq.className = "sq " + (node.online ? "is-ok" : "is-err");
+      view.statusTxt.textContent = node.online ? "Trực tuyến" : "Mất kết nối";
+
+      const s = node.sensors || {};
+      view.sensorEls.temp.textContent = fmtVal(s.temperature, "\u00a0°C");
+      view.sensorEls.hum.textContent = fmtVal(s.humidity, "\u00a0%");
+      view.sensorEls.lux.textContent = fmtVal(s.illuminance, "\u00a0lx");
+
+      for (let idx = 1; idx <= 3; idx++) {
+        const rel = view.relayEls[idx];
+        const rawKey = (node.relay_names && node.relay_names[idx - 1]) || `power${idx}`;
+        rel.nameEl.textContent = RELAY_LABELS[rawKey] || rawKey;
+
+        const isOn = !!(node.relays && node.relays[String(idx)]);
+        rel.currentState = isOn;
+        const pendingKey = `${node.topic}:${idx}`;
+        const isPending = pendingRelays.has(pendingKey);
+        rel.btn.disabled = isPending || !node.online;
+        rel.btn.className = "btn-toggle" + (isOn ? " is-on" : "");
+        rel.btnTxt.textContent = isPending ? "Đang gửi…" : isOn ? "Đang bật" : "Đang tắt";
+      }
+
+      const ota = node.ota || {};
+      view.fwVerEl.textContent = node.fw_version || "—";
+      const stLabel = OTA_STATE_LABELS[ota.state] || ota.state || "Sẵn sàng";
+      const durTxt = ota.last_duration_s ? ` (${ota.last_duration_s}\u00a0s)` : "";
+      view.otaStateEl.textContent = stLabel + durTxt;
+      view.otaErrEl.textContent = ota.error ? `· ${ota.error}` : "";
+
+      if (pkgChanged) {
+        syncPackageOptions(view.selectEl, packages);
+      }
+      const otaBusy = ota.state === "DOWNLOADING" || ota.state === "UPDATING";
+      view.otaBtn.disabled = otaBusy || !node.online || view.selectEl.options.length === 0;
+    }
+
+    async function handleRelayClick(topic, relay) {
+      const view = nodeViews.get(topic);
+      if (!view) return;
+      const targetState = !view.relayEls[relay].currentState;
+      const key = `${topic}:${relay}`;
+      pendingRelays.add(key);
+      view.relayEls[relay].btn.disabled = true;
+      view.relayEls[relay].btnTxt.textContent = "Đang gửi…";
+
+      try {
+        const r = await fetch("/api/control", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic, relay, state: targetState }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          showNotice(data.detail || `Không điều khiển được ${topic} Power${relay}`, true);
+        }
+      } catch (e) {
+        showNotice(`Lỗi kết nối tới Gateway: ${e.message}`, true);
+      } finally {
+        pendingRelays.delete(key);
+        await refresh();
+      }
+    }
+
+    async function handleOtaClick(topic) {
+      const view = nodeViews.get(topic);
+      if (!view || !view.selectEl.value) return;
+      const [title, version] = view.selectEl.value.split("|");
+      view.otaBtn.disabled = true;
+      try {
+        const r = await fetch("/api/ota/assign", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ topic, title, version }),
+        });
+        const data = await r.json().catch(() => ({}));
+        if (!r.ok) {
+          showNotice(data.detail || `Gửi lệnh OTA thất bại cho ${topic}`, true);
+        } else {
+          showNotice(`Đã gán gói firmware ${title} v${version} (${data.mode}) cho ${topic}.`);
+        }
+      } catch (e) {
+        showNotice(`Lỗi kết nối tới Gateway: ${e.message}`, true);
+      } finally {
+        await refresh();
+      }
+    }
+
+    function renderMetrics(metrics) {
+      const tbody = document.getElementById("metrics-body");
+      tbody.textContent = "";
+      for (const [k, m] of Object.entries(metrics || {})) {
+        const meta = METRIC_META[k] || { label: k, unit: "" };
+        const tr = document.createElement("tr");
+
+        const tdLabel = document.createElement("td");
+        tdLabel.textContent = meta.label;
+
+        const tdCount = document.createElement("td");
+        tdCount.className = "num-col mono";
+        tdCount.textContent = String(m.count ?? 0);
+
+        const tdMin = document.createElement("td");
+        tdMin.className = "num-col mono";
+        tdMin.textContent = fmtVal(m.min, meta.unit);
+
+        const tdAvg = document.createElement("td");
+        tdAvg.className = "num-col mono";
+        tdAvg.style.fontWeight = "500";
+        tdAvg.textContent = fmtVal(m.avg, meta.unit);
+
+        const tdMax = document.createElement("td");
+        tdMax.className = "num-col mono";
+        tdMax.textContent = fmtVal(m.max, meta.unit);
+
+        tr.append(tdLabel, tdCount, tdMin, tdAvg, tdMax);
+        tbody.appendChild(tr);
+      }
+    }
+
+    function renderLogs(events) {
+      const box = document.getElementById("logs-box");
+      box.textContent = "";
+      if (!events || events.length === 0) {
+        const empty = document.createElement("div");
+        empty.className = "empty-msg";
+        empty.textContent = "Chưa có bản tin nào được ghi nhận.";
+        box.appendChild(empty);
+        return;
+      }
+      for (const ev of events) {
+        const row = document.createElement("div");
+        row.className = "log-item" + (ev.level === "error" || ev.level === "warning" ? " is-err" : "");
+
+        const t = document.createElement("span");
+        t.className = "log-item__time mono";
+        t.textContent = ev.time_str || "";
+
+        const src = document.createElement("span");
+        src.className = "log-item__src mono";
+        src.textContent = ev.source || "";
+
+        const msg = document.createElement("span");
+        msg.className = "log-item__msg mono";
+        msg.textContent = ev.message || "";
+
+        row.append(t, src, msg);
+        box.appendChild(row);
+      }
+    }
+
+    function render(state) {
+      const c = state.connections || {};
+      const gwMeta = document.getElementById("gw-meta");
+      gwMeta.textContent = "";
+      const hostSpan = document.createElement("span");
+      hostSpan.textContent = `${state.host_ip || "LAN"}:${state.ui_port} · ${c.gateway_device} · `;
+      const upSpan = document.createElement("span");
+      upSpan.style.whiteSpace = "nowrap";
+      upSpan.textContent = `Uptime ${state.uptime_s}\u00a0s`;
+      gwMeta.append(hostSpan, upSpan);
+
+      document.getElementById("sq-mqtt").className = "sq " + (c.mosquitto_connected ? "is-ok" : "is-err");
+      document.getElementById("lbl-mqtt").textContent = c.mosquitto_connected ? "Mosquitto :1883" : "Mosquitto mất kết nối";
+      document.getElementById("sq-coreiot").className = "sq " + (c.coreiot_connected ? "is-ok" : "is-err");
+      document.getElementById("lbl-coreiot").textContent = c.coreiot_connected ? "CoreIOT Cloud" : "CoreIOT ngoại tuyến";
+
+      const cnt = state.counters || {};
+      document.getElementById("gw-counters").textContent =
+        `RX ${cnt.local_mqtt_rx ?? 0} · TX ${cnt.coreiot_tx ?? 0} · RPC ${cnt.rpc_handled ?? 0}`;
+
+      const packages = state.ota_packages || [];
+      const newSig = JSON.stringify(packages.map(p => `${p.title}|${p.version}`));
+      const pkgChanged = newSig !== pkgSignature;
+      pkgSignature = newSig;
+
+      const grid = document.getElementById("nodes-grid");
+      for (const node of state.nodes || []) {
+        let view = nodeViews.get(node.topic);
+        if (!view) {
+          view = buildNodeCard(node, packages);
+          nodeViews.set(node.topic, view);
+          grid.appendChild(view.card);
+        }
+        updateNodeCard(view, node, packages, pkgChanged);
+      }
+
+      renderMetrics(state.metrics);
+      renderLogs(state.events);
+    }
+
+    async function refresh() {
+      try {
+        const r = await fetch("/api/state", { cache: "no-store" });
+        if (r.ok) render(await r.json());
+      } catch (_) {}
+    }
+
+    refresh();
+    setInterval(refresh, 2000);
+  </script>
+</body>
+</html>

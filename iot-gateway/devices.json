@@ -1,0 +1,30 @@
+{
+  "devices": {
+    "floor1": {
+      "name": "tasmota-esp32s3-29544c",
+      "type": "Tasmota-ESP32S3",
+      "floor": 1,
+      "label": "Floor 1 Node (30:ED:A0:29:54:4C)",
+      "relays": ["porchLightOn", "livingRoomLampOn", "livingRoomFanOn"]
+    },
+    "floor2": {
+      "name": "tasmota-esp32s3-deed00",
+      "type": "Tasmota-ESP32S3",
+      "floor": 2,
+      "label": "Floor 2 Node (80:B5:4E:DE:ED:00)",
+      "relays": ["masterLightOn", "bedroom2LightOn", "bedroom2FanOn"]
+    }
+  },
+  "appliance_rpc_map": {
+    "1": {
+      "living_room:facade_light": 1,
+      "living_room:ceiling_light": 2,
+      "living_room:ceiling_fan": 3
+    },
+    "2": {
+      "master_bedroom:bedside_lamp": 1,
+      "bedroom_2:desk_lamp": 2,
+      "bedroom_2:ceiling_fan": 3
+    }
+  }
+}

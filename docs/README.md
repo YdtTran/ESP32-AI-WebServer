@@ -10,7 +10,7 @@ Use the [project index](../README.md#project-index) to find source code, entry p
 | Create console accounts and enroll devices | [Multi-user console and device setup](multi-user-auth.md) |
 | Run the apartment demo, simulator, or ThingsBoard RPC workflows | [ThingsBoard RPC contracts and apartment demo](thingsboard-rpc-contract.md) |
 | Set up a physical Tasmota device for the documented MQTT deployment | [Tasmota and ThingsBoard setup](tasmota-thingsboard-setup.md) |
-| Understand the 3-kit smart home hardware, ESP-NOW, and memory design | [Smart home 3-kit system architecture](smart-home-architecture.md) |
+| Understand the Wi-Fi MQTT gateway, CoreIOT OTA/sync, and standalone `ES3C28P` design | [Smart home system architecture](smart-home-architecture.md) |
 | Preview and control the 2-story 3D smart home model | [2-story 3D smart home model](virtual-house-3d.html) |
 
 ## Archived deployment guides
@@ -21,13 +21,13 @@ The guides below describe the earlier standalone gateway topology on port 8080. 
 - [Machine B deployment](archive/legacy-machine-b-deployment.md)
 - [Gateway technical handoff](archive/legacy-gateway-handoff.md)
 - [XiaoZhi gateway configuration](archive/legacy-xiaozhi-gateway-config.md)
+- [Legacy ES3C28P ESP-NOW handoff plan](archive/legacy-es3c28p-espnow-handoff.md)
 
 ## Project records
 
 | Document | Scope |
 | --- | --- |
 | [Alpha 0.2 provisioning specification](spec-alpha-0.2.md) | Design record for ESP32 device provisioning. |
-| [ES3C28P LCD gateway firmware handoff plan](es3c28p-lcd-firmware-handoff.md) | Phased implementation and verification plan for the custom `ES3C28P` LCD firmware. |
 | [Tasmota MCP session handoff](tasmota-mcp-session-handoff.md) | Work completed and outstanding at the end of that session. |
 | [Deployment implementation plan](superpowers/plans/2026-11-18-reproduce-deployment.md) | Planning record for source-based deployment. |
 

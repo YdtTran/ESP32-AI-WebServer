@@ -1,0 +1,39 @@
+services:
+  iot-mosquitto:
+    image: eclipse-mosquitto:2
+    container_name: iot-mosquitto
+    restart: unless-stopped
+    entrypoint: ["/bin/sh", "/config/entrypoint.sh"]
+    ports:
+      - "1883:1883"
+    environment:
+      MQTT_USERNAME: ${MQTT_USERNAME:-iotgw}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-iotgw_local_2026}
+    volumes:
+      - ./tools/mosquitto-entrypoint.sh:/config/entrypoint.sh:ro
+
+  local-iot-gateway:
+    build:
+      context: ./iot-gateway
+      dockerfile: Dockerfile
+    container_name: local-iot-gateway
+    restart: unless-stopped
+    ports:
+      - "${GATEWAY_UI_PORT:-8090}:8090"
+    environment:
+      HOST_IP: ${HOST_IP:?Set HOST_IP in .env}
+      GATEWAY_UI_PORT: ${GATEWAY_UI_PORT:-8090}
+      MQTT_HOST: iot-mosquitto
+      MQTT_PORT: 1883
+      MQTT_USERNAME: ${MQTT_USERNAME:-iotgw}
+      MQTT_PASSWORD: ${MQTT_PASSWORD:-iotgw_local_2026}
+      THINGSBOARD_HOST: ${THINGSBOARD_HOST:-https://app.coreiot.io}
+      THINGSBOARD_API_KEY: ${THINGSBOARD_API_KEY:-}
+      TB_GATEWAY_TOKEN: ${TB_GATEWAY_TOKEN:-}
+      TB_MQTT_PORT: ${TB_MQTT_PORT:-1883}
+      GATEWAY_DATA_DIR: /data
+    volumes:
+      - ./data/iot-gateway:/data
+      - ./iot-gateway/ota_packages:/app/ota_packages:ro
+    depends_on:
+      - iot-mosquitto

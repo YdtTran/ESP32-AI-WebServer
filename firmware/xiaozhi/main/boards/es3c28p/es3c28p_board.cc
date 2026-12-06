@@ -4,8 +4,6 @@
 #include "application.h"
 #include "button.h"
 #include "config.h"
-#include "espnow_coordinator.h"
-#include "house_state.h"
 #include "led/single_led.h"
 #include "local_web_server.h"
 #include "mcp_server.h"
@@ -13,8 +11,10 @@
 
 #include <cJSON.h>
 #include <wifi_station.h>
+#include <esp_heap_caps.h>
 #include <esp_log.h>
 #include <esp_timer.h>
+#include <esp_wifi.h>
 #include <driver/i2c_master.h>
 #include <driver/spi_master.h>
 #include <esp_lcd_panel_io.h>
@@ -147,64 +147,34 @@ private:
         auto& mcp = McpServer::GetInstance();
 
         mcp.AddTool(
-            "smart_home.get_state",
-            "Get current temperature, humidity, online status, and light/fan states for Floor 1 and Floor 2.",
+            "self.system.get_diagnostics",
+            "Get ES3C28P local device diagnostics (uptime, IP, Wi-Fi RSSI, speaker volume, LCD brightness, SRAM, PSRAM).",
             PropertyList(),
-            [](const PropertyList&) -> ReturnValue {
-                int64_t now_ms = esp_timer_get_time() / 1000LL;
-                HouseStateSnapshot snap = HouseState::GetInstance().GetSnapshot(now_ms);
-                cJSON* root = cJSON_CreateObject();
-                cJSON* floors = cJSON_AddArrayToObject(root, "floors");
-                for (int i = 0; i < HouseState::kFloorCount; ++i) {
-                    const FloorState& f = snap.floors[i];
-                    cJSON* obj = cJSON_CreateObject();
-                    cJSON_AddNumberToObject(obj, "floor", i + 1);
-                    cJSON_AddBoolToObject(obj, "online", f.online);
-                    if (!std::isnan(f.temperature)) {
-                        cJSON_AddNumberToObject(obj, "temperature", std::round(f.temperature * 10.0) / 10.0);
-                    }
-                    if (!std::isnan(f.humidity)) {
-                        cJSON_AddNumberToObject(obj, "humidity", std::round(f.humidity * 10.0) / 10.0);
-                    }
-                    cJSON_AddBoolToObject(obj, "power1", f.actuators[0]);
-                    cJSON_AddBoolToObject(obj, "power2", f.actuators[1]);
-                    cJSON_AddBoolToObject(obj, "power3", f.actuators[2]);
-                    cJSON_AddItemToArray(floors, obj);
+            [this](const PropertyList&) -> ReturnValue {
+                int rssi = 0;
+                wifi_ap_record_t ap_info = {};
+                if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+                    rssi = ap_info.rssi;
                 }
+                int vol = 0;
+                if (auto* codec = GetAudioCodec()) {
+                    vol = codec->output_volume();
+                }
+                int bri = 0;
+                if (auto* bl = GetBacklight()) {
+                    bri = bl->brightness();
+                }
+                cJSON* root = cJSON_CreateObject();
+                cJSON_AddNumberToObject(root, "uptime_s", static_cast<double>(esp_timer_get_time() / 1000000LL));
+                cJSON_AddStringToObject(root, "ip", WifiStation::GetInstance().GetIpAddress().c_str());
+                cJSON_AddNumberToObject(root, "rssi", rssi);
+                cJSON_AddNumberToObject(root, "volume", vol);
+                cJSON_AddNumberToObject(root, "brightness", bri);
+                cJSON_AddNumberToObject(root, "sram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+                cJSON_AddNumberToObject(root, "psram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
                 char* raw = cJSON_PrintUnformatted(root);
                 cJSON_Delete(root);
                 std::string out = raw ? raw : "{}";
-                if (raw) {
-                    cJSON_free(raw);
-                }
-                return out;
-            });
-
-        mcp.AddTool(
-            "smart_home.set_device",
-            "Control a smart home device over ESP-NOW. "
-            "floor: 1 (Floor 1: 1=porch light, 2=living room lamp, 3=living room fan) or "
-            "2 (Floor 2: 1=master light, 2=bedroom 2 light, 3=bedroom 2 fan); device: 1..3; state: true/false.",
-            PropertyList({
-                Property("floor", kPropertyTypeInteger, 1, 2),
-                Property("device", kPropertyTypeInteger, 1, 3),
-                Property("state", kPropertyTypeBoolean),
-            }),
-            [](const PropertyList& props) -> ReturnValue {
-                int floor = props["floor"].value<int>();
-                int device = props["device"].value<int>();
-                bool state = props["state"].value<bool>();
-                bool sent = EspNowCoordinator::GetInstance().SetActuator(floor - 1, device - 1, state);
-
-                cJSON* root = cJSON_CreateObject();
-                cJSON_AddBoolToObject(root, "ok", true);
-                cJSON_AddBoolToObject(root, "sent", sent);
-                cJSON_AddNumberToObject(root, "floor", floor);
-                cJSON_AddNumberToObject(root, "device", device);
-                cJSON_AddBoolToObject(root, "state", state);
-                char* raw = cJSON_PrintUnformatted(root);
-                cJSON_Delete(root);
-                std::string out = raw ? raw : "{\"ok\":true}";
                 if (raw) {
                     cJSON_free(raw);
                 }
@@ -264,7 +234,7 @@ public:
     }
 
     void SetPowerSaveMode(bool enabled) override {
-        // Keep WIFI_PS_NONE so ESP-NOW RX and port-80 HTTP never sleep between beacons.
+        // Keep WIFI_PS_NONE so port-80 HTTP and voice WebSocket respond without beacon sleep.
         (void)enabled;
         WifiBoard::SetPowerSaveMode(false);
     }
@@ -273,7 +243,6 @@ public:
         WifiBoard::StartNetwork();
         if (!wifi_config_mode_) {
             WifiBoard::SetPowerSaveMode(false);
-            EspNowCoordinator::GetInstance().Start();
             LocalWebServer::GetInstance().Start();
         }
     }

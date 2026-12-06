@@ -1,9 +1,0 @@
-# Gateway board: Topic sensor1, InnoLab BLE light sensor + DHT20, forwards ESP-NOW nodes to MQTT
-# Send with: & $py tools\tasmota_serial.py COM3 '@tools\cfg_gateway.txt'
-UfsDelete /autoexec.be
-Backlog MqttHost broker.emqx.io; MqttPort 1883; MqttUser "; MqttPassword "; Topic sensor1; FullTopic tbch_8x4k/%prefix%/%topic%/
-Backlog GPIO11 640; GPIO12 608; TelePeriod 10; Rule1 0; Rule2 0
-InnoLuxName inno-013-7985
-EspNowForward 1
-EspNowNode 0
-Restart 1

@@ -4,8 +4,6 @@
 #include "backlight.h"
 #include "board.h"
 #include "config.h"
-#include "espnow_coordinator.h"
-#include "house_state.h"
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -15,7 +13,6 @@
 #include <esp_wifi.h>
 #include <wifi_station.h>
 
-#include <cmath>
 #include <cstdio>
 #include <string>
 
@@ -26,12 +23,7 @@ constexpr int kTabBarHeight = 36;
 constexpr int kVoiceBarHeight = 44;
 constexpr int64_t kConfirmArmWindowMs = 4000;
 
-const char* const kFloorActuatorNames[2][3] = {
-    {"LED 1 (Porch)", "LED 2 (Living)", "Fan (Living)"},
-    {"LED 1 (Master)", "LED 2 (Bed 2)", "Fan (Bed 2)"},
-};
-
-const char* const kTabLabels[4] = {"Voice", "T1", "T2", LV_SYMBOL_SETTINGS};
+const char* const kTabLabels[2] = {"Voice", LV_SYMBOL_SETTINGS " Settings"};
 
 }  // namespace
 
@@ -57,14 +49,13 @@ void TouchUi::Init(std::function<void()> on_reset_wifi) {
 
     BuildTabBar(screen_);
     BuildVoiceBar(screen_);
-    BuildFloorPanel(screen_);
     UpdateTabButtonStyles();
     RefreshVoiceBar();
 
     refresh_timer_ = lv_timer_create(&TouchUi::OnRefreshTimerStatic, 500, this);
     lvgl_port_unlock();
 
-    ESP_LOGI(TAG, "TouchUi initialized");
+    ESP_LOGI(TAG, "TouchUi initialized (2-tab standalone mode)");
 }
 
 void TouchUi::BuildTabBar(lv_obj_t* screen) {
@@ -75,19 +66,20 @@ void TouchUi::BuildTabBar(lv_obj_t* screen) {
     lv_obj_set_style_radius(tab_bar_, 0, 0);
     lv_obj_set_style_border_width(tab_bar_, 0, 0);
     lv_obj_set_style_pad_all(tab_bar_, 2, 0);
-    lv_obj_set_style_pad_column(tab_bar_, 3, 0);
+    lv_obj_set_style_pad_column(tab_bar_, 4, 0);
     lv_obj_set_style_bg_color(tab_bar_, lv_color_hex(0x141820), 0);
     lv_obj_set_flex_flow(tab_bar_, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(tab_bar_, LV_FLEX_ALIGN_SPACE_EVENLY, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
 
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kTabCount; ++i) {
         lv_obj_t* btn = lv_button_create(tab_bar_);
         lv_obj_set_height(btn, kTabBarHeight - 6);
         lv_obj_set_flex_grow(btn, 1);
         lv_obj_set_style_radius(btn, 6, 0);
         lv_obj_set_style_shadow_width(btn, 0, 0);
         lv_obj_set_style_pad_all(btn, 0, 0);
-        lv_obj_add_event_cb(btn, &TouchUi::OnTabClickStatic, LV_EVENT_CLICKED, reinterpret_cast<void*>(static_cast<intptr_t>(i)));
+        lv_obj_add_event_cb(btn, &TouchUi::OnTabClickStatic, LV_EVENT_CLICKED,
+                            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
 
         lv_obj_t* lbl = lv_label_create(btn);
         lv_label_set_text(lbl, kTabLabels[i]);
@@ -140,89 +132,6 @@ void TouchUi::BuildVoiceBar(lv_obj_t* screen) {
     lv_obj_center(ptt_lbl);
 }
 
-void TouchUi::BuildFloorPanel(lv_obj_t* screen) {
-    floor_panel_ = lv_obj_create(screen);
-    lv_obj_set_pos(floor_panel_, 0, kTabBarHeight);
-    lv_obj_set_size(floor_panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT - kTabBarHeight);
-    lv_obj_set_scrollbar_mode(floor_panel_, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_radius(floor_panel_, 0, 0);
-    lv_obj_set_style_border_width(floor_panel_, 0, 0);
-    lv_obj_set_style_pad_all(floor_panel_, 10, 0);
-    lv_obj_set_style_pad_row(floor_panel_, 10, 0);
-    lv_obj_set_style_bg_color(floor_panel_, lv_color_hex(0x0F131A), 0);
-    lv_obj_set_style_text_font(floor_panel_, &lv_font_montserrat_14, 0);
-    lv_obj_set_style_text_color(floor_panel_, lv_color_white(), 0);
-    lv_obj_set_flex_flow(floor_panel_, LV_FLEX_FLOW_COLUMN);
-    lv_obj_add_flag(floor_panel_, LV_OBJ_FLAG_HIDDEN);
-
-    lv_obj_t* header_card = lv_obj_create(floor_panel_);
-    lv_obj_set_width(header_card, LV_PCT(100));
-    lv_obj_set_height(header_card, LV_SIZE_CONTENT);
-    lv_obj_set_scrollbar_mode(header_card, LV_SCROLLBAR_MODE_OFF);
-    lv_obj_set_style_radius(header_card, 10, 0);
-    lv_obj_set_style_border_width(header_card, 1, 0);
-    lv_obj_set_style_border_color(header_card, lv_color_hex(0x283244), 0);
-    lv_obj_set_style_bg_color(header_card, lv_color_hex(0x1A212E), 0);
-    lv_obj_set_style_pad_all(header_card, 10, 0);
-    lv_obj_set_style_pad_row(header_card, 6, 0);
-    lv_obj_set_flex_flow(header_card, LV_FLEX_FLOW_COLUMN);
-
-    lv_obj_t* top_row = lv_obj_create(header_card);
-    lv_obj_set_width(top_row, LV_PCT(100));
-    lv_obj_set_height(top_row, LV_SIZE_CONTENT);
-    lv_obj_set_style_bg_opa(top_row, LV_OPA_TRANSP, 0);
-    lv_obj_set_style_border_width(top_row, 0, 0);
-    lv_obj_set_style_pad_all(top_row, 0, 0);
-    lv_obj_set_flex_flow(top_row, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(top_row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-    floor_title_label_ = lv_label_create(top_row);
-    lv_label_set_text(floor_title_label_, "Floor 1");
-    lv_obj_set_style_text_color(floor_title_label_, lv_color_white(), 0);
-
-    floor_status_pill_ = lv_obj_create(top_row);
-    lv_obj_set_size(floor_status_pill_, LV_SIZE_CONTENT, LV_SIZE_CONTENT);
-    lv_obj_set_style_radius(floor_status_pill_, 10, 0);
-    lv_obj_set_style_border_width(floor_status_pill_, 0, 0);
-    lv_obj_set_style_pad_left(floor_status_pill_, 8, 0);
-    lv_obj_set_style_pad_right(floor_status_pill_, 8, 0);
-    lv_obj_set_style_pad_top(floor_status_pill_, 2, 0);
-    lv_obj_set_style_pad_bottom(floor_status_pill_, 2, 0);
-    lv_obj_set_style_bg_color(floor_status_pill_, lv_color_hex(0x4B5563), 0);
-
-    floor_status_label_ = lv_label_create(floor_status_pill_);
-    lv_label_set_text(floor_status_label_, "Offline");
-    lv_obj_set_style_text_color(floor_status_label_, lv_color_white(), 0);
-
-    floor_telemetry_label_ = lv_label_create(header_card);
-    lv_label_set_text(floor_telemetry_label_, "T: --.-C   H: --.-%");
-    lv_obj_set_style_text_color(floor_telemetry_label_, lv_color_hex(0x93C5FD), 0);
-
-    for (int i = 0; i < HouseState::kActuatorCount; ++i) {
-        lv_obj_t* row = lv_obj_create(floor_panel_);
-        lv_obj_set_width(row, LV_PCT(100));
-        lv_obj_set_height(row, 54);
-        lv_obj_set_scrollbar_mode(row, LV_SCROLLBAR_MODE_OFF);
-        lv_obj_set_style_radius(row, 10, 0);
-        lv_obj_set_style_border_width(row, 1, 0);
-        lv_obj_set_style_border_color(row, lv_color_hex(0x283244), 0);
-        lv_obj_set_style_bg_color(row, lv_color_hex(0x1A212E), 0);
-        lv_obj_set_style_pad_left(row, 12, 0);
-        lv_obj_set_style_pad_right(row, 12, 0);
-        lv_obj_set_flex_flow(row, LV_FLEX_FLOW_ROW);
-        lv_obj_set_flex_align(row, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-
-        row_labels_[i] = lv_label_create(row);
-        lv_label_set_text(row_labels_[i], kFloorActuatorNames[0][i]);
-        lv_obj_set_style_text_color(row_labels_[i], lv_color_white(), 0);
-
-        row_switches_[i] = lv_switch_create(row);
-        lv_obj_set_size(row_switches_[i], 50, 28);
-        lv_obj_add_event_cb(row_switches_[i], &TouchUi::OnSwitchChangedStatic, LV_EVENT_VALUE_CHANGED,
-                            reinterpret_cast<void*>(static_cast<intptr_t>(i)));
-    }
-}
-
 void TouchUi::CreateSettingsPanel() {
     if (settings_panel_ != nullptr) {
         return;
@@ -257,20 +166,20 @@ void TouchUi::CreateSettingsPanel() {
     volume_value_label_ = lv_label_create(settings_panel_);
     lv_label_set_text_fmt(volume_value_label_, "Volume: %d%%", cur_vol);
 
-    lv_obj_t* vol_slider = lv_slider_create(settings_panel_);
-    lv_obj_set_width(vol_slider, LV_PCT(100));
-    lv_slider_set_range(vol_slider, 0, 100);
-    lv_slider_set_value(vol_slider, cur_vol, LV_ANIM_OFF);
-    lv_obj_add_event_cb(vol_slider, &TouchUi::OnVolumeChangedStatic, LV_EVENT_VALUE_CHANGED, this);
+    vol_slider_ = lv_slider_create(settings_panel_);
+    lv_obj_set_width(vol_slider_, LV_PCT(100));
+    lv_slider_set_range(vol_slider_, 0, 100);
+    lv_slider_set_value(vol_slider_, cur_vol, LV_ANIM_OFF);
+    lv_obj_add_event_cb(vol_slider_, &TouchUi::OnVolumeChangedStatic, LV_EVENT_VALUE_CHANGED, this);
 
     brightness_value_label_ = lv_label_create(settings_panel_);
     lv_label_set_text_fmt(brightness_value_label_, "Backlight: %d%%", cur_bri);
 
-    lv_obj_t* bri_slider = lv_slider_create(settings_panel_);
-    lv_obj_set_width(bri_slider, LV_PCT(100));
-    lv_slider_set_range(bri_slider, 5, 100);
-    lv_slider_set_value(bri_slider, cur_bri, LV_ANIM_OFF);
-    lv_obj_add_event_cb(bri_slider, &TouchUi::OnBrightnessChangedStatic, LV_EVENT_VALUE_CHANGED, this);
+    bri_slider_ = lv_slider_create(settings_panel_);
+    lv_obj_set_width(bri_slider_, LV_PCT(100));
+    lv_slider_set_range(bri_slider_, 5, 100);
+    lv_slider_set_value(bri_slider_, cur_bri, LV_ANIM_OFF);
+    lv_obj_add_event_cb(bri_slider_, &TouchUi::OnBrightnessChangedStatic, LV_EVENT_VALUE_CHANGED, this);
 
     lv_obj_t* diag_card = lv_obj_create(settings_panel_);
     lv_obj_set_width(diag_card, LV_PCT(100));
@@ -322,6 +231,8 @@ void TouchUi::DestroySettingsPanel() {
     if (settings_panel_ != nullptr) {
         lv_obj_delete(settings_panel_);
         settings_panel_ = nullptr;
+        vol_slider_ = nullptr;
+        bri_slider_ = nullptr;
         volume_value_label_ = nullptr;
         brightness_value_label_ = nullptr;
         diag_label_ = nullptr;
@@ -333,7 +244,7 @@ void TouchUi::DestroySettingsPanel() {
 }
 
 void TouchUi::UpdateTabButtonStyles() {
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < kTabCount; ++i) {
         if (tab_btns_[i] == nullptr) {
             continue;
         }
@@ -348,11 +259,11 @@ void TouchUi::UpdateTabButtonStyles() {
 }
 
 void TouchUi::SelectTab(int tab) {
-    if (tab < 0 || tab > 3 || tab == active_tab_) {
+    if (tab < 0 || tab >= kTabCount || tab == active_tab_) {
         return;
     }
 
-    if (active_tab_ == 3) {
+    if (active_tab_ == 1) {
         DestroySettingsPanel();
     }
 
@@ -376,17 +287,7 @@ void TouchUi::SelectTab(int tab) {
         }
     }
 
-    if (floor_panel_ != nullptr) {
-        if (tab == 1 || tab == 2) {
-            active_floor_ = tab - 1;
-            lv_obj_clear_flag(floor_panel_, LV_OBJ_FLAG_HIDDEN);
-            RefreshFloorPanel();
-        } else {
-            lv_obj_add_flag(floor_panel_, LV_OBJ_FLAG_HIDDEN);
-        }
-    }
-
-    if (tab == 3) {
+    if (tab == 1) {
         CreateSettingsPanel();
     }
 }
@@ -398,19 +299,19 @@ void TouchUi::RefreshVoiceBar() {
 
     DeviceState state = Application::GetInstance().GetDeviceState();
     const char* text = "Auto Talk";
-    uint32_t color = 0x2563EB;  // Blue
+    uint32_t color = 0x2563EB;
     switch (state) {
         case kDeviceStateConnecting:
             text = "Connect...";
-            color = 0xD97706;  // Amber
+            color = 0xD97706;
             break;
         case kDeviceStateListening:
             text = "Stop";
-            color = 0x15803D;  // Green
+            color = 0x15803D;
             break;
         case kDeviceStateSpeaking:
             text = "Interrupt";
-            color = 0xB91C1C;  // Red
+            color = 0xB91C1C;
             break;
         default:
             break;
@@ -419,48 +320,8 @@ void TouchUi::RefreshVoiceBar() {
     lv_obj_set_style_bg_color(auto_btn_, lv_color_hex(color), 0);
 }
 
-void TouchUi::RefreshFloorPanel() {
-    if (floor_panel_ == nullptr || (active_tab_ != 1 && active_tab_ != 2)) {
-        return;
-    }
-
-    int64_t now_ms = esp_timer_get_time() / 1000LL;
-    HouseStateSnapshot snap = HouseState::GetInstance().GetSnapshot(now_ms);
-    const FloorState& f = snap.floors[active_floor_];
-
-    lv_label_set_text_fmt(floor_title_label_, "Floor %d", active_floor_ + 1);
-    lv_label_set_text(floor_status_label_, f.online ? "Online" : "Offline");
-    lv_obj_set_style_bg_color(floor_status_pill_,
-                              f.online ? lv_color_hex(0x15803D) : lv_color_hex(0x4B5563), 0);
-
-    char t_buf[16];
-    char h_buf[16];
-    if (std::isnan(f.temperature)) {
-        std::snprintf(t_buf, sizeof(t_buf), "--.-");
-    } else {
-        std::snprintf(t_buf, sizeof(t_buf), "%.1f", f.temperature);
-    }
-    if (std::isnan(f.humidity)) {
-        std::snprintf(h_buf, sizeof(h_buf), "--.-");
-    } else {
-        std::snprintf(h_buf, sizeof(h_buf), "%.1f", f.humidity);
-    }
-    lv_label_set_text_fmt(floor_telemetry_label_, "T: %s C   H: %s %%", t_buf, h_buf);
-
-    updating_ui_ = true;
-    for (int i = 0; i < HouseState::kActuatorCount; ++i) {
-        lv_label_set_text(row_labels_[i], kFloorActuatorNames[active_floor_][i]);
-        if (f.actuators[i]) {
-            lv_obj_add_state(row_switches_[i], LV_STATE_CHECKED);
-        } else {
-            lv_obj_clear_state(row_switches_[i], LV_STATE_CHECKED);
-        }
-    }
-    updating_ui_ = false;
-}
-
 void TouchUi::RefreshSettingsPanel() {
-    if (settings_panel_ == nullptr || active_tab_ != 3) {
+    if (settings_panel_ == nullptr || active_tab_ != 1) {
         return;
     }
 
@@ -478,9 +339,42 @@ void TouchUi::RefreshSettingsPanel() {
         }
     }
 
+    auto& board = Board::GetInstance();
+    if (vol_slider_ != nullptr && !lv_obj_has_state(vol_slider_, LV_STATE_PRESSED)) {
+        if (auto* codec = board.GetAudioCodec()) {
+            int cur_vol = codec->output_volume();
+            if (lv_slider_get_value(vol_slider_) != cur_vol) {
+                lv_slider_set_value(vol_slider_, cur_vol, LV_ANIM_OFF);
+            }
+            if (volume_value_label_ != nullptr) {
+                lv_label_set_text_fmt(volume_value_label_, "Volume: %d%%", cur_vol);
+            }
+        }
+    }
+    if (bri_slider_ != nullptr && !lv_obj_has_state(bri_slider_, LV_STATE_PRESSED)) {
+        if (auto* bl = board.GetBacklight()) {
+            int cur_bri = bl->brightness();
+            if (cur_bri < 5) {
+                cur_bri = 5;
+            }
+            if (lv_slider_get_value(bri_slider_) != cur_bri) {
+                lv_slider_set_value(bri_slider_, cur_bri, LV_ANIM_OFF);
+            }
+            if (brightness_value_label_ != nullptr) {
+                lv_label_set_text_fmt(brightness_value_label_, "Backlight: %d%%", cur_bri);
+            }
+        }
+    }
+
     uint8_t ch = 0;
     wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
     esp_wifi_get_channel(&ch, &second);
+
+    int rssi = 0;
+    wifi_ap_record_t ap_info = {};
+    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+        rssi = ap_info.rssi;
+    }
 
     std::string ip = WifiStation::GetInstance().GetIpAddress();
     if (ip.empty()) {
@@ -488,16 +382,16 @@ void TouchUi::RefreshSettingsPanel() {
     }
 
     uint32_t sram_kb = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024);
-    EspNowStats stats = EspNowCoordinator::GetInstance().GetStats();
+    uint32_t psram_kb = static_cast<uint32_t>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024);
+    uint32_t uptime_s = static_cast<uint32_t>(now_ms / 1000LL);
 
     char buf[160];
     std::snprintf(buf, sizeof(buf),
-                  "IP: %s  Ch: %u\nSRAM: %lu KB free\nESP-NOW: %s (RX:%lu TX:%lu)",
-                  ip.c_str(), static_cast<unsigned>(ch),
+                  "IP: %s\nWi-Fi: Ch %u (%d dBm)\nSRAM: %lu KB | PSRAM: %lu KB\nUptime: %lu s",
+                  ip.c_str(), static_cast<unsigned>(ch), rssi,
                   static_cast<unsigned long>(sram_kb),
-                  stats.ready ? "OK" : "OFF",
-                  static_cast<unsigned long>(stats.rx_count),
-                  static_cast<unsigned long>(stats.tx_ok));
+                  static_cast<unsigned long>(psram_kb),
+                  static_cast<unsigned long>(uptime_s));
     lv_label_set_text(diag_label_, buf);
 }
 
@@ -530,22 +424,6 @@ void TouchUi::OnPttReleaseStatic(lv_event_t* e) {
     }
     Application::GetInstance().Schedule([]() {
         Application::GetInstance().StopListening();
-    });
-}
-
-void TouchUi::OnSwitchChangedStatic(lv_event_t* e) {
-    auto& self = GetInstance();
-    if (self.updating_ui_) {
-        return;
-    }
-    int idx = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
-    lv_obj_t* sw = static_cast<lv_obj_t*>(lv_event_get_target(e));
-    bool on = lv_obj_has_state(sw, LV_STATE_CHECKED);
-    int floor = self.active_floor_;
-
-    HouseState::GetInstance().SetActuatorLocal(floor, idx, on);
-    Application::GetInstance().Schedule([floor, idx, on]() {
-        EspNowCoordinator::GetInstance().SetActuator(floor, idx, on);
     });
 }
 
@@ -610,9 +488,7 @@ void TouchUi::OnRefreshTimerStatic(lv_timer_t* timer) {
     }
     if (self->active_tab_ == 0) {
         self->RefreshVoiceBar();
-    } else if (self->active_tab_ == 1 || self->active_tab_ == 2) {
-        self->RefreshFloorPanel();
-    } else if (self->active_tab_ == 3) {
+    } else if (self->active_tab_ == 1) {
         self->RefreshSettingsPanel();
     }
 }

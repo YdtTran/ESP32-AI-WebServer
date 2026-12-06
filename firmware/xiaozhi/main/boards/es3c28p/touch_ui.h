@@ -17,15 +17,15 @@ private:
     TouchUi(const TouchUi&) = delete;
     TouchUi& operator=(const TouchUi&) = delete;
 
+    static constexpr int kTabCount = 2;
+
     void BuildTabBar(lv_obj_t* screen);
     void BuildVoiceBar(lv_obj_t* screen);
-    void BuildFloorPanel(lv_obj_t* screen);
     void CreateSettingsPanel();
     void DestroySettingsPanel();
 
     void SelectTab(int tab);
     void RefreshVoiceBar();
-    void RefreshFloorPanel();
     void RefreshSettingsPanel();
     void UpdateTabButtonStyles();
 
@@ -33,7 +33,6 @@ private:
     static void OnAutoVoiceClickStatic(lv_event_t* e);
     static void OnPttPressStatic(lv_event_t* e);
     static void OnPttReleaseStatic(lv_event_t* e);
-    static void OnSwitchChangedStatic(lv_event_t* e);
     static void OnVolumeChangedStatic(lv_event_t* e);
     static void OnBrightnessChangedStatic(lv_event_t* e);
     static void OnResetWifiClickStatic(lv_event_t* e);
@@ -41,9 +40,7 @@ private:
     static void OnRefreshTimerStatic(lv_timer_t* timer);
 
     std::function<void()> on_reset_wifi_;
-    int active_tab_ = 0;    // 0: Voice, 1: T1, 2: T2, 3: Settings
-    int active_floor_ = 0;  // 0: T1, 1: T2
-    bool updating_ui_ = false;
+    int active_tab_ = 0;  // 0: Voice, 1: Settings
     int64_t reset_arm_until_ms_ = 0;
     int64_t reboot_arm_until_ms_ = 0;
 
@@ -54,17 +51,11 @@ private:
     lv_obj_t* auto_btn_label_ = nullptr;
     lv_obj_t* ptt_btn_ = nullptr;
     lv_obj_t* tab_bar_ = nullptr;
-    lv_obj_t* tab_btns_[4] = {};
-
-    lv_obj_t* floor_panel_ = nullptr;
-    lv_obj_t* floor_title_label_ = nullptr;
-    lv_obj_t* floor_status_pill_ = nullptr;
-    lv_obj_t* floor_status_label_ = nullptr;
-    lv_obj_t* floor_telemetry_label_ = nullptr;
-    lv_obj_t* row_labels_[3] = {};
-    lv_obj_t* row_switches_[3] = {};
+    lv_obj_t* tab_btns_[kTabCount] = {};
 
     lv_obj_t* settings_panel_ = nullptr;
+    lv_obj_t* vol_slider_ = nullptr;
+    lv_obj_t* bri_slider_ = nullptr;
     lv_obj_t* volume_value_label_ = nullptr;
     lv_obj_t* brightness_value_label_ = nullptr;
     lv_obj_t* diag_label_ = nullptr;

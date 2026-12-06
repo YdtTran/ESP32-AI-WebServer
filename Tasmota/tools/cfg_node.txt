@@ -1,9 +1,0 @@
-# Node board: DHT20 only, sends its sensor data to the gateway over ESP-NOW every TelePeriod
-# Change "Topic sensor2" to a unique name per node (sensor2, sensor3, ...)
-# Send with: & $py tools\tasmota_serial.py COM3 '@tools\cfg_node.txt'
-UfsDelete /autoexec.be
-Backlog MqttHost broker.emqx.io; MqttPort 1883; MqttUser "; MqttPassword "; Topic sensor2; FullTopic tbch_8x4k/%prefix%/%topic%/
-Backlog GPIO11 640; GPIO12 608; TelePeriod 10; Rule1 0; Rule2 0
-InnoLuxName 0
-EspNowNode *
-Restart 1

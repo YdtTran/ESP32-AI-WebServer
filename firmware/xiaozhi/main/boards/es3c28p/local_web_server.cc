@@ -1,21 +1,27 @@
 #include "local_web_server.h"
 #include "application.h"
-#include "espnow_coordinator.h"
-#include "house_state.h"
+#include "audio_codec.h"
+#include "backlight.h"
+#include "board.h"
 
 #include <cJSON.h>
 #include <esp_heap_caps.h>
 #include <esp_http_server.h>
 #include <esp_log.h>
+#include <esp_mac.h>
+#include <esp_system.h>
 #include <esp_timer.h>
 #include <esp_wifi.h>
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
+#include <wifi_station.h>
 
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 extern const char _binary_web_ui_html_start[] asm("_binary_web_ui_html_start");
@@ -71,9 +77,39 @@ esp_err_t HandleRoot(httpd_req_t* req) {
 }
 
 esp_err_t HandleState(httpd_req_t* req) {
-    int64_t now_ms = esp_timer_get_time() / 1000LL;
-    HouseStateSnapshot snap = HouseState::GetInstance().GetSnapshot(now_ms);
-    EspNowStats stats = EspNowCoordinator::GetInstance().GetStats();
+    auto& board = Board::GetInstance();
+    int volume = 0;
+    if (auto* codec = board.GetAudioCodec()) {
+        volume = codec->output_volume();
+    }
+    int brightness = 0;
+    if (auto* bl = board.GetBacklight()) {
+        brightness = bl->brightness();
+    }
+
+    uint8_t channel = 0;
+    wifi_second_chan_t second = WIFI_SECOND_CHAN_NONE;
+    esp_wifi_get_channel(&channel, &second);
+
+    int rssi = 0;
+    char ssid[33] = {};
+    wifi_ap_record_t ap_info = {};
+    if (esp_wifi_sta_get_ap_info(&ap_info) == ESP_OK) {
+        rssi = ap_info.rssi;
+        std::memcpy(ssid, ap_info.ssid, 32);
+        ssid[32] = '\0';
+    }
+
+    uint8_t mac_bytes[6] = {};
+    esp_read_mac(mac_bytes, ESP_MAC_WIFI_STA);
+    char mac_str[18];
+    std::snprintf(mac_str, sizeof(mac_str), "%02X:%02X:%02X:%02X:%02X:%02X",
+                  mac_bytes[0], mac_bytes[1], mac_bytes[2], mac_bytes[3], mac_bytes[4], mac_bytes[5]);
+
+    std::string ip = WifiStation::GetInstance().GetIpAddress();
+    if (ip.empty()) {
+        ip = "0.0.0.0";
+    }
 
     cJSON* root = cJSON_CreateObject();
     if (root == nullptr) {
@@ -81,41 +117,18 @@ esp_err_t HandleState(httpd_req_t* req) {
         return ESP_FAIL;
     }
 
-    cJSON_AddNumberToObject(root, "uptime_s", static_cast<double>(now_ms / 1000LL));
-
-    cJSON* espnow = cJSON_AddObjectToObject(root, "espnow");
-    cJSON_AddBoolToObject(espnow, "ready", stats.ready);
-    cJSON_AddNumberToObject(espnow, "rx", static_cast<double>(stats.rx_count));
-    cJSON_AddNumberToObject(espnow, "tx_ok", static_cast<double>(stats.tx_ok));
-    cJSON_AddNumberToObject(espnow, "tx_fail", static_cast<double>(stats.tx_fail));
-    cJSON_AddNumberToObject(espnow, "dropped", static_cast<double>(stats.dropped));
-
-    cJSON* floors = cJSON_AddArrayToObject(root, "floors");
-    for (int i = 0; i < HouseState::kFloorCount; ++i) {
-        const FloorState& f = snap.floors[i];
-        cJSON* obj = cJSON_CreateObject();
-        cJSON_AddNumberToObject(obj, "floor", i + 1);
-        cJSON_AddStringToObject(obj, "name", i == 0 ? "floor1" : "floor2");
-        cJSON_AddBoolToObject(obj, "online", f.online);
-        if (std::isnan(f.temperature)) {
-            cJSON_AddNullToObject(obj, "temperature");
-        } else {
-            cJSON_AddNumberToObject(obj, "temperature", std::round(f.temperature * 10.0) / 10.0);
-        }
-        if (std::isnan(f.humidity)) {
-            cJSON_AddNullToObject(obj, "humidity");
-        } else {
-            cJSON_AddNumberToObject(obj, "humidity", std::round(f.humidity * 10.0) / 10.0);
-        }
-        cJSON_AddNumberToObject(obj, "rssi", f.rssi);
-        cJSON_AddNumberToObject(obj, "last_seen_ms", static_cast<double>(f.last_seen_ms));
-
-        cJSON* acts = cJSON_AddArrayToObject(obj, "actuators");
-        for (int a = 0; a < HouseState::kActuatorCount; ++a) {
-            cJSON_AddItemToArray(acts, cJSON_CreateBool(f.actuators[a]));
-        }
-        cJSON_AddItemToArray(floors, obj);
-    }
+    cJSON_AddStringToObject(root, "state", DeviceStateToStr(Application::GetInstance().GetDeviceState()));
+    cJSON_AddNumberToObject(root, "uptime_s", static_cast<double>(esp_timer_get_time() / 1000000LL));
+    cJSON_AddStringToObject(root, "ip", ip.c_str());
+    cJSON_AddStringToObject(root, "mac", mac_str);
+    cJSON_AddStringToObject(root, "ssid", ssid);
+    cJSON_AddNumberToObject(root, "rssi", rssi);
+    cJSON_AddNumberToObject(root, "channel", channel);
+    cJSON_AddNumberToObject(root, "volume", volume);
+    cJSON_AddNumberToObject(root, "brightness", brightness);
+    cJSON_AddNumberToObject(root, "sram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    cJSON_AddNumberToObject(root, "sram_min_kb", static_cast<double>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    cJSON_AddNumberToObject(root, "psram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
 
     return SendJsonResponse(req, root);
 }
@@ -147,27 +160,60 @@ esp_err_t HandleControl(httpd_req_t* req) {
         return ESP_FAIL;
     }
 
-    const cJSON* floor_item = cJSON_GetObjectItemCaseSensitive(req_json, "floor");
-    const cJSON* act_item = cJSON_GetObjectItemCaseSensitive(req_json, "actuator");
-    const cJSON* state_item = cJSON_GetObjectItemCaseSensitive(req_json, "state");
+    auto& board = Board::GetInstance();
+    bool applied = false;
 
-    bool valid = cJSON_IsNumber(floor_item) && cJSON_IsNumber(act_item) &&
-                 (cJSON_IsBool(state_item) || cJSON_IsNumber(state_item));
-    int floor = valid ? floor_item->valueint : 0;
-    int actuator = valid ? act_item->valueint : 0;
-    bool state = false;
-    if (valid) {
-        state = cJSON_IsBool(state_item) ? cJSON_IsTrue(state_item) : (state_item->valuedouble != 0.0);
+    const cJSON* vol_item = cJSON_GetObjectItemCaseSensitive(req_json, "volume");
+    if (cJSON_IsNumber(vol_item)) {
+        int vol = std::clamp(vol_item->valueint, 0, 100);
+        if (auto* codec = board.GetAudioCodec()) {
+            codec->SetOutputVolume(vol);
+            applied = true;
+        }
     }
-    cJSON_Delete(req_json);
 
-    if (!valid || floor < 1 || floor > HouseState::kFloorCount ||
-        actuator < 1 || actuator > HouseState::kActuatorCount) {
-        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "floor 1..2, actuator 1..3, state bool required");
+    const cJSON* bri_item = cJSON_GetObjectItemCaseSensitive(req_json, "brightness");
+    if (cJSON_IsNumber(bri_item)) {
+        int bri = std::clamp(bri_item->valueint, 5, 100);
+        if (auto* bl = board.GetBacklight()) {
+            bl->SetBrightness(static_cast<uint8_t>(bri), true);
+            applied = true;
+        }
+    }
+
+    const cJSON* act_item = cJSON_GetObjectItemCaseSensitive(req_json, "action");
+    if (cJSON_IsString(act_item) && act_item->valuestring != nullptr) {
+        if (std::strcmp(act_item->valuestring, "toggle_chat") == 0) {
+            Application::GetInstance().Schedule([]() {
+                Application::GetInstance().ToggleChatState();
+            });
+            applied = true;
+        } else if (std::strcmp(act_item->valuestring, "reboot") == 0) {
+            esp_timer_create_args_t t_args = {};
+            t_args.callback = [](void*) { esp_restart(); };
+            t_args.name = "web_reboot";
+            esp_timer_handle_t timer = nullptr;
+            if (esp_timer_create(&t_args, &timer) == ESP_OK) {
+                esp_timer_start_once(timer, 300000);
+            }
+            applied = true;
+        }
+    }
+
+    cJSON_Delete(req_json);
+    if (!applied) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "specify volume, brightness, or action");
         return ESP_FAIL;
     }
 
-    bool sent = EspNowCoordinator::GetInstance().SetActuator(floor - 1, actuator - 1, state);
+    int volume = 0;
+    if (auto* codec = board.GetAudioCodec()) {
+        volume = codec->output_volume();
+    }
+    int brightness = 0;
+    if (auto* bl = board.GetBacklight()) {
+        brightness = bl->brightness();
+    }
 
     cJSON* root = cJSON_CreateObject();
     if (root == nullptr) {
@@ -175,10 +221,9 @@ esp_err_t HandleControl(httpd_req_t* req) {
         return ESP_FAIL;
     }
     cJSON_AddBoolToObject(root, "ok", true);
-    cJSON_AddBoolToObject(root, "sent", sent);
-    cJSON_AddNumberToObject(root, "floor", floor);
-    cJSON_AddNumberToObject(root, "actuator", actuator);
-    cJSON_AddBoolToObject(root, "state", state);
+    cJSON_AddNumberToObject(root, "volume", volume);
+    cJSON_AddNumberToObject(root, "brightness", brightness);
+    cJSON_AddStringToObject(root, "state", DeviceStateToStr(Application::GetInstance().GetDeviceState()));
     return SendJsonResponse(req, root);
 }
 
@@ -253,7 +298,6 @@ esp_err_t HandleBench(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "uptime_s", static_cast<double>(esp_timer_get_time() / 1000000LL));
     cJSON_AddNumberToObject(root, "rssi", rssi);
     cJSON_AddNumberToObject(root, "channel", channel);
-    cJSON_AddBoolToObject(root, "espnow_ok", EspNowCoordinator::GetInstance().IsReady());
     cJSON_AddNumberToObject(root, "cpu_busy_pct", std::round(busy_pct * 100.0) / 100.0);
     cJSON_AddNumberToObject(root, "idle0_pct", std::round(idle0_pct * 100.0) / 100.0);
     cJSON_AddNumberToObject(root, "idle1_pct", std::round(idle1_pct * 100.0) / 100.0);
