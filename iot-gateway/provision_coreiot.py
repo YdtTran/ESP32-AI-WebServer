@@ -98,6 +98,81 @@ def ensure_gateway_relations(
     return linked
 
 
+def _build_set_appliance_power_schema(area_id: str, description: str) -> Dict[str, Any]:
+    return {
+        "methods": {
+            "setAppliancePower": {
+                "description": description,
+                "params": {
+                    "type": "object",
+                    "additionalProperties": False,
+                    "required": ["target", "state"],
+                    "properties": {
+                        "target": {
+                            "oneOf": [
+                                {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["areaId", "applianceId"],
+                                    "properties": {
+                                        "areaId": {"const": area_id},
+                                        "applianceId": {"const": "ceiling_light"},
+                                    },
+                                },
+                                {
+                                    "type": "object",
+                                    "additionalProperties": False,
+                                    "required": ["areaId", "applianceId"],
+                                    "properties": {
+                                        "areaId": {"const": area_id},
+                                        "applianceId": {"const": "ceiling_fan"},
+                                    },
+                                },
+                            ]
+                        },
+                        "state": {"type": "boolean"},
+                    },
+                },
+            },
+            "getState": {
+                "description": "Read current room telemetry and appliance state",
+                "params": {"type": "object", "properties": {}, "additionalProperties": False},
+            },
+        }
+    }
+
+
+def ensure_device_rpc_capabilities(
+    client: httpx.Client,
+    tb_host: str,
+    headers: Dict[str, str],
+) -> list[str]:
+    resp = client.get(f"{tb_host}/api/tenant/devices?pageSize=100&page=0", headers=headers)
+    resp.raise_for_status()
+    devs = {d["name"]: d["id"]["id"] for d in (resp.json().get("data") or []) if d.get("name")}
+    specs = {
+        "tasmota-esp32s3-29544c": _build_set_appliance_power_schema(
+            "living_room", "Control appliances in Gian 1 (Phòng khách)"
+        ),
+        "tasmota-esp32s3-deed00": _build_set_appliance_power_schema(
+            "bedroom", "Control appliances in Gian 2 (Phòng ngủ)"
+        ),
+    }
+    updated: list[str] = []
+    for name, caps in specs.items():
+        dev_id = devs.get(name)
+        if not dev_id:
+            continue
+        r = client.post(
+            f"{tb_host}/api/plugins/telemetry/DEVICE/{dev_id}/attributes/SERVER_SCOPE",
+            headers=headers,
+            json={"rpcCapabilities": caps},
+        )
+        r.raise_for_status()
+        updated.append(name)
+    return updated
+
+
 def ensure_ota_package(
     client: httpx.Client,
     tb_host: str,
@@ -187,6 +262,8 @@ def main() -> None:
         print("Gateway:", json.dumps(gw))
         linked = ensure_gateway_relations(client, tb_host, headers, gw["id"])
         print("Relations:", json.dumps(linked))
+        caps_updated = ensure_device_rpc_capabilities(client, tb_host, headers)
+        print("Capabilities:", json.dumps(caps_updated))
 
         profiles_resp = client.get(f"{tb_host}/api/deviceProfiles?pageSize=50&page=0", headers=headers)
         profiles_resp.raise_for_status()

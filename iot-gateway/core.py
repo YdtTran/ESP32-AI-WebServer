@@ -280,13 +280,15 @@ class LocalIoTGateway:
         self.nodes: Dict[str, NodeState] = {}
         self.by_device_name: Dict[str, str] = {}
         for topic, d in (cfg.get("devices") or {}).items():
+            relay_names = list(d.get("relays") or ["power1", "power2"])
             node = NodeState(
                 topic=topic,
                 device_name=d["name"],
                 device_type=d.get("type", "Tasmota-ESP32S3"),
                 floor=d.get("floor"),
                 label=d.get("label", d["name"]),
-                relay_names=list(d.get("relays") or ["power1", "power2", "power3"]),
+                relay_names=relay_names,
+                relays={i + 1: False for i in range(len(relay_names))},
             )
             self.nodes[topic] = node
             self.by_device_name[node.device_name] = topic
@@ -396,6 +398,7 @@ class LocalIoTGateway:
 
     def _housekeeping_loop(self) -> None:
         last_self_telemetry = 0.0
+        last_ota_sync = -30.0
         while not self._stop_event.wait(2.0):
             now = time.monotonic()
             with self.lock:
@@ -408,6 +411,10 @@ class LocalIoTGateway:
                             node.device_name,
                             {"fw_state": "FAILED", "fw_error": node.ota_error},
                         )
+
+            if self.tb_host and self.tb_api_key and (now - last_ota_sync) >= 30.0:
+                last_ota_sync = now
+                self.sync_coreiot_ota_packages()
 
             if self.coreiot_connected and (now - last_self_telemetry) >= 10.0:
                 last_self_telemetry = now
@@ -818,7 +825,16 @@ class LocalIoTGateway:
             if title and version:
                 self._maybe_start_ota(topic, title, version, checksum, alg)
 
-    def _maybe_start_ota(self, topic: str, title: str, version: str, checksum: str, alg: str) -> None:
+    def _maybe_start_ota(
+        self,
+        topic: str,
+        title: str,
+        version: str,
+        checksum: str,
+        alg: str,
+        auto_flash: bool = False,
+    ) -> None:
+        safe_file = re.sub(r"[^a-zA-Z0-9._-]+", "_", f"{title}-{version}.bin")
         with self.lock:
             node = self.nodes.get(topic)
             if not node:
@@ -835,6 +851,13 @@ class LocalIoTGateway:
                 return
             if node.ota_state in {"DOWNLOADING", "UPDATING"} and node.ota_target_version == version:
                 return
+            if (
+                not auto_flash
+                and node.ota_state == "VERIFIED"
+                and node.ota_target_version == version
+                and (self.ota_cache_dir / safe_file).is_file()
+            ):
+                return
             node.ota_state = "DOWNLOADING"
             node.ota_target_title = title
             node.ota_target_version = version
@@ -842,7 +865,7 @@ class LocalIoTGateway:
 
         threading.Thread(
             target=self._run_ota_workflow,
-            args=(topic, title, version, checksum, alg),
+            args=(topic, title, version, checksum, alg, auto_flash),
             daemon=True,
         ).start()
 
@@ -888,7 +911,31 @@ class LocalIoTGateway:
             dr.raise_for_status()
             return dr.content
 
-    def _run_ota_workflow(self, topic: str, title: str, version: str, checksum: str, alg: str) -> None:
+    def _flash_staged_binary(self, topic: str, title: str, version: str, safe_file: str, size_bytes: int) -> None:
+        if not self.host_ip:
+            raise RuntimeError("HOST_IP is unset; cannot construct LAN OtaUrl for ESP32")
+        node = self.nodes[topic]
+        ota_url = f"http://{self.host_ip}:{self.ui_port}/ota/{safe_file}"
+        with self.lock:
+            node.ota_state = "UPDATING"
+            node.ota_target_title = title
+            node.ota_target_version = version
+            node.ota_error = ""
+            node.ota_started_at = time.monotonic()
+
+        self._publish_coreiot_telemetry(node.device_name, {"fw_state": "UPDATING"})
+        self.log_event("OTA", f"{topic}: Serving {size_bytes} bytes at {ota_url} -> triggering Upgrade 1")
+        self._publish_local(f"cmnd/{topic}/Backlog", f"SetOption78 1; OtaUrl {ota_url}; Upgrade 1")
+
+    def _run_ota_workflow(
+        self,
+        topic: str,
+        title: str,
+        version: str,
+        checksum: str,
+        alg: str,
+        auto_flash: bool = False,
+    ) -> None:
         node = self.nodes[topic]
         safe_file = re.sub(r"[^a-zA-Z0-9._-]+", "_", f"{title}-{version}.bin")
         dest_file = self.ota_cache_dir / safe_file
@@ -910,20 +957,20 @@ class LocalIoTGateway:
                 digest = hashlib.md5(raw).hexdigest() if alg_low == "md5" else hashlib.sha256(raw).hexdigest()
                 if digest.lower() != checksum.lower():
                     raise RuntimeError(f"Checksum mismatch ({alg}): expected {checksum}, got {digest}")
-                self._publish_coreiot_telemetry(node.device_name, {"fw_state": "VERIFIED"})
 
             dest_file.write_bytes(raw)
-            if not self.host_ip:
-                raise RuntimeError("HOST_IP is unset; cannot construct LAN OtaUrl for ESP32")
+            self._publish_coreiot_telemetry(node.device_name, {"fw_state": "VERIFIED"})
 
-            ota_url = f"http://{self.host_ip}:{self.ui_port}/ota/{safe_file}"
-            with self.lock:
-                node.ota_state = "UPDATING"
-                node.ota_started_at = time.monotonic()
+            if not auto_flash:
+                with self.lock:
+                    node.ota_state = "VERIFIED"
+                    node.ota_target_title = title
+                    node.ota_target_version = version
+                    node.ota_error = ""
+                self.log_event("OTA", f"{topic}: Staged {title} v{version} ({len(raw)} bytes) on Gateway; ready to flash")
+                return
 
-            self._publish_coreiot_telemetry(node.device_name, {"fw_state": "UPDATING"})
-            self.log_event("OTA", f"{topic}: Serving {len(raw)} bytes at {ota_url} -> triggering Upgrade 1")
-            self._publish_local(f"cmnd/{topic}/Backlog", f"SetOption78 1; OtaUrl {ota_url}; Upgrade 1")
+            self._flash_staged_binary(topic, title, version, safe_file, len(raw))
         except Exception as exc:
             with self.lock:
                 node.ota_state = "FAILED"
@@ -932,47 +979,84 @@ class LocalIoTGateway:
             self._publish_coreiot_telemetry(node.device_name, {"fw_state": "FAILED", "fw_error": str(exc)})
 
     def trigger_ota_via_coreiot_or_local(self, topic: str, title: str, version: str) -> Dict[str, Any]:
-        """Assign an OTA package to the child device on CoreIOT (or run locally if offline)."""
+        """Flash a staged/local OTA binary to the node, or download from CoreIOT if not cached."""
         node = self.nodes.get(topic)
         if not node:
             return {"ok": False, "error": f"Unknown node '{topic}'"}
 
-        if self.tb_host and self.tb_api_key and self.coreiot_connected:
-            headers = {"X-Authorization": f"ApiKey {self.tb_api_key}"}
+        safe_file = re.sub(r"[^a-zA-Z0-9._-]+", "_", f"{title}-{version}.bin")
+        staged = next(
+            (d / safe_file for d in (self.ota_cache_dir, self.ota_packages_dir) if (d / safe_file).is_file()),
+            None,
+        )
+        if staged is not None:
             try:
-                with httpx.Client(timeout=15.0) as client:
-                    pkgs = client.get(f"{self.tb_host}/api/otaPackages?pageSize=50&page=0", headers=headers).json().get("data") or []
-                    pkg = next((p for p in pkgs if p.get("title") == title and p.get("version") == version), None)
-                    if not pkg:
-                        return {"ok": False, "error": f"OTA package {title} {version} not found on CoreIOT"}
-                    devs = client.get(f"{self.tb_host}/api/tenant/devices?pageSize=100&page=0", headers=headers).json().get("data") or []
-                    dev = next((d for d in devs if d.get("name") == node.device_name), None)
-                    if not dev:
-                        return {"ok": False, "error": f"Device '{node.device_name}' not found on CoreIOT"}
-                    dev["firmwareId"] = pkg["id"]
-                    upd = client.post(f"{self.tb_host}/api/device", headers=headers, json=dev)
-                    upd.raise_for_status()
-                self.log_event("OTA", f"Assigned CoreIOT OTA {title} {version} to {node.device_name}")
-                return {"ok": True, "mode": "coreiot", "title": title, "version": version}
+                self._flash_staged_binary(topic, title, version, safe_file, staged.stat().st_size)
+                return {"ok": True, "mode": "gateway", "title": title, "version": version}
             except Exception as exc:
-                return {"ok": False, "error": f"CoreIOT OTA assignment failed: {exc}"}
+                return {"ok": False, "error": str(exc)}
 
-        # Offline fallback: trigger from local ota_packages directory
-        local_bin = self.ota_packages_dir / f"{title}-{version}.bin"
-        if not local_bin.exists():
-            return {"ok": False, "error": f"Offline and local binary not found: {local_bin.name}"}
-        sha = hashlib.sha256(local_bin.read_bytes()).hexdigest()
-        self._maybe_start_ota(topic, title, version, sha, "SHA256")
-        return {"ok": True, "mode": "local", "title": title, "version": version}
+        if self.tb_host and self.tb_api_key and self.coreiot_connected:
+            self._maybe_start_ota(topic, title, version, "", "SHA256", auto_flash=True)
+            return {"ok": True, "mode": "coreiot", "title": title, "version": version}
+
+        return {"ok": False, "error": f"OTA binary not found: {safe_file}"}
+
+    def sync_coreiot_ota_packages(self) -> int:
+        """Download any new FIRMWARE packages from CoreIOT into ota_cache_dir."""
+        if not (self.tb_host and self.tb_api_key):
+            return 0
+        headers = {"X-Authorization": f"ApiKey {self.tb_api_key}"}
+        synced = 0
+        try:
+            with httpx.Client(timeout=30.0) as client:
+                lr = client.get(f"{self.tb_host}/api/otaPackages?pageSize=50&page=0", headers=headers)
+                lr.raise_for_status()
+                for pkg in lr.json().get("data") or []:
+                    if pkg.get("type") != "FIRMWARE" or not pkg.get("hasData"):
+                        continue
+                    title = str(pkg.get("title") or "").strip()
+                    version = str(pkg.get("version") or "").strip()
+                    if not (title and version):
+                        continue
+                    safe_file = re.sub(r"[^a-zA-Z0-9._-]+", "_", f"{title}-{version}.bin")
+                    if any((d / safe_file).is_file() for d in (self.ota_cache_dir, self.ota_packages_dir)):
+                        continue
+                    dr = client.get(f"{self.tb_host}/api/otaPackage/{pkg['id']['id']}/download", headers=headers, timeout=60.0)
+                    dr.raise_for_status()
+                    raw = dr.content
+                    checksum = str(pkg.get("checksum") or "").strip()
+                    alg = str(pkg.get("checksumAlgorithm") or "SHA256").lower()
+                    if checksum:
+                        digest = hashlib.md5(raw).hexdigest() if alg == "md5" else hashlib.sha256(raw).hexdigest()
+                        if digest.lower() != checksum.lower():
+                            self.log_event("OTA", f"Skipped {safe_file}: checksum mismatch", "warning")
+                            continue
+                    dest = self.ota_cache_dir / safe_file
+                    tmp = dest.with_suffix(".bin.tmp")
+                    tmp.write_bytes(raw)
+                    tmp.replace(dest)
+                    synced += 1
+                    self.log_event("OTA", f"Synced {title} v{version} ({len(raw)} bytes) from CoreIOT")
+        except Exception as exc:
+            logger.debug("CoreIOT OTA sync failed: %s", exc)
+        return synced
 
     def list_local_ota_packages(self) -> List[Dict[str, Any]]:
-        items: List[Dict[str, Any]] = []
-        if self.ota_packages_dir.exists():
-            for p in sorted(self.ota_packages_dir.glob("*.bin")):
+        by_name: Dict[str, Dict[str, Any]] = {}
+        for base_dir in (self.ota_cache_dir, self.ota_packages_dir):
+            if not base_dir.exists():
+                continue
+            for p in sorted(base_dir.glob("*.bin")):
                 m = re.match(r"^(.+)-([0-9]+(?:\.[0-9]+)+)\.bin$", p.name)
                 if m:
-                    items.append({"title": m.group(1), "version": m.group(2), "file": p.name, "size": p.stat().st_size})
-        return items
+                    by_name[p.name] = {
+                        "title": m.group(1),
+                        "version": m.group(2),
+                        "file": p.name,
+                        "size": p.stat().st_size,
+                    }
+        return [by_name[k] for k in sorted(by_name)]
 
     def get_snapshot(self) -> Dict[str, Any]:
         with self.lock:

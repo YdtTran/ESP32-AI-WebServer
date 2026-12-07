@@ -4,6 +4,7 @@
 #include "backlight.h"
 #include "board.h"
 #include "config.h"
+#include "gateway_client.h"
 
 #include <esp_heap_caps.h>
 #include <esp_log.h>
@@ -23,7 +24,7 @@ constexpr int kTabBarHeight = 36;
 constexpr int kVoiceBarHeight = 44;
 constexpr int64_t kConfirmArmWindowMs = 4000;
 
-const char* const kTabLabels[2] = {"Voice", LV_SYMBOL_SETTINGS " Settings"};
+const char* const kTabLabels[3] = {"Voice", LV_SYMBOL_HOME " Home", LV_SYMBOL_SETTINGS " Set"};
 
 }  // namespace
 
@@ -55,7 +56,7 @@ void TouchUi::Init(std::function<void()> on_reset_wifi) {
     refresh_timer_ = lv_timer_create(&TouchUi::OnRefreshTimerStatic, 500, this);
     lvgl_port_unlock();
 
-    ESP_LOGI(TAG, "TouchUi initialized (2-tab standalone mode)");
+    ESP_LOGI(TAG, "TouchUi initialized (3-tab standalone mode)");
 }
 
 void TouchUi::BuildTabBar(lv_obj_t* screen) {
@@ -130,6 +131,158 @@ void TouchUi::BuildVoiceBar(lv_obj_t* screen) {
     lv_obj_set_style_text_font(ptt_lbl, &lv_font_montserrat_14, 0);
     lv_obj_set_style_text_color(ptt_lbl, lv_color_white(), 0);
     lv_obj_center(ptt_lbl);
+}
+
+void TouchUi::CreateHomePanel() {
+    if (home_panel_ != nullptr) {
+        return;
+    }
+
+    home_panel_ = lv_obj_create(screen_);
+    lv_obj_set_pos(home_panel_, 0, kTabBarHeight);
+    lv_obj_set_size(home_panel_, DISPLAY_WIDTH, DISPLAY_HEIGHT - kTabBarHeight);
+    lv_obj_set_scrollbar_mode(home_panel_, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_radius(home_panel_, 0, 0);
+    lv_obj_set_style_border_width(home_panel_, 0, 0);
+    lv_obj_set_style_pad_all(home_panel_, 6, 0);
+    lv_obj_set_style_pad_row(home_panel_, 6, 0);
+    lv_obj_set_style_bg_color(home_panel_, lv_color_hex(0x0F131A), 0);
+    lv_obj_set_style_text_font(home_panel_, &lv_font_montserrat_14, 0);
+    lv_obj_set_style_text_color(home_panel_, lv_color_white(), 0);
+    lv_obj_set_flex_flow(home_panel_, LV_FLEX_FLOW_COLUMN);
+
+    // Top roof/header bar
+    lv_obj_t* hdr = lv_obj_create(home_panel_);
+    lv_obj_set_width(hdr, LV_PCT(100));
+    lv_obj_set_height(hdr, 26);
+    lv_obj_set_scrollbar_mode(hdr, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_opa(hdr, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(hdr, 0, 0);
+    lv_obj_set_style_pad_all(hdr, 0, 0);
+    lv_obj_set_flex_flow(hdr, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(hdr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+    lv_obj_t* title_lbl = lv_label_create(hdr);
+    lv_label_set_text(title_lbl, "2D Smart Home");
+    lv_obj_set_style_text_color(title_lbl, lv_color_hex(0xE2E8F0), 0);
+
+    home_gw_badge_ = lv_label_create(hdr);
+    lv_label_set_text(home_gw_badge_, "GW ...");
+    lv_obj_set_style_bg_opa(home_gw_badge_, LV_OPA_COVER, 0);
+    lv_obj_set_style_bg_color(home_gw_badge_, lv_color_hex(0x334155), 0);
+    lv_obj_set_style_radius(home_gw_badge_, 4, 0);
+    lv_obj_set_style_pad_hor(home_gw_badge_, 6, 0);
+    lv_obj_set_style_pad_ver(home_gw_badge_, 2, 0);
+
+    // Side-by-side 2D floorplan
+    lv_obj_t* plan = lv_obj_create(home_panel_);
+    lv_obj_set_width(plan, LV_PCT(100));
+    lv_obj_set_flex_grow(plan, 1);
+    lv_obj_set_scrollbar_mode(plan, LV_SCROLLBAR_MODE_OFF);
+    lv_obj_set_style_bg_opa(plan, LV_OPA_TRANSP, 0);
+    lv_obj_set_style_border_width(plan, 0, 0);
+    lv_obj_set_style_pad_all(plan, 0, 0);
+    lv_obj_set_style_pad_column(plan, 6, 0);
+    lv_obj_set_flex_flow(plan, LV_FLEX_FLOW_ROW);
+
+    const char* room_names[2] = {"Living", "Bedroom"};
+    for (int i = 0; i < 2; ++i) {
+        RoomWidgets& rw = room_widgets_[i];
+        rw.card = lv_obj_create(plan);
+        lv_obj_set_height(rw.card, LV_PCT(100));
+        lv_obj_set_flex_grow(rw.card, 1);
+        lv_obj_set_scrollbar_mode(rw.card, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_style_radius(rw.card, 8, 0);
+        lv_obj_set_style_border_width(rw.card, 2, 0);
+        lv_obj_set_style_border_color(rw.card, lv_color_hex(0x283244), 0);
+        lv_obj_set_style_bg_color(rw.card, lv_color_hex(0x161D29), 0);
+        lv_obj_set_style_pad_all(rw.card, 6, 0);
+        lv_obj_set_style_pad_row(rw.card, 6, 0);
+        lv_obj_set_flex_flow(rw.card, LV_FLEX_FLOW_COLUMN);
+
+        lv_obj_t* r_hdr = lv_obj_create(rw.card);
+        lv_obj_set_width(r_hdr, LV_PCT(100));
+        lv_obj_set_height(r_hdr, 20);
+        lv_obj_set_scrollbar_mode(r_hdr, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_style_bg_opa(r_hdr, LV_OPA_TRANSP, 0);
+        lv_obj_set_style_border_width(r_hdr, 0, 0);
+        lv_obj_set_style_pad_all(r_hdr, 0, 0);
+        lv_obj_set_flex_flow(r_hdr, LV_FLEX_FLOW_ROW);
+        lv_obj_set_flex_align(r_hdr, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+
+        lv_obj_t* r_title = lv_label_create(r_hdr);
+        lv_label_set_text(r_title, room_names[i]);
+        lv_obj_set_style_text_color(r_title, lv_color_white(), 0);
+
+        rw.online_dot = lv_obj_create(r_hdr);
+        lv_obj_set_size(rw.online_dot, 8, 8);
+        lv_obj_set_style_radius(rw.online_dot, LV_RADIUS_CIRCLE, 0);
+        lv_obj_set_style_border_width(rw.online_dot, 0, 0);
+        lv_obj_set_style_bg_color(rw.online_dot, lv_color_hex(0x64748B), 0);
+
+        lv_obj_t* sns_box = lv_obj_create(rw.card);
+        lv_obj_set_width(sns_box, LV_PCT(100));
+        lv_obj_set_height(sns_box, 52);
+        lv_obj_set_scrollbar_mode(sns_box, LV_SCROLLBAR_MODE_OFF);
+        lv_obj_set_style_radius(sns_box, 6, 0);
+        lv_obj_set_style_border_width(sns_box, 1, 0);
+        lv_obj_set_style_border_color(sns_box, lv_color_hex(0x283244), 0);
+        lv_obj_set_style_bg_color(sns_box, lv_color_hex(0x0F1520), 0);
+        lv_obj_set_style_pad_all(sns_box, 4, 0);
+
+        rw.sensor_lbl = lv_label_create(sns_box);
+        lv_obj_set_width(rw.sensor_lbl, LV_PCT(100));
+        lv_label_set_text(rw.sensor_lbl, "--.-C\n--%");
+        lv_obj_set_style_text_color(rw.sensor_lbl, lv_color_hex(0xCBD5E1), 0);
+
+        // Encode (room_idx << 8) | relay_num in user_data: room 0 -> floor1, room 1 -> floor2
+        intptr_t light_tag = (i << 8) | 1;
+        rw.light_btn = lv_button_create(rw.card);
+        lv_obj_set_width(rw.light_btn, LV_PCT(100));
+        lv_obj_set_flex_grow(rw.light_btn, 1);
+        lv_obj_set_style_radius(rw.light_btn, 8, 0);
+        lv_obj_set_style_shadow_width(rw.light_btn, 0, 0);
+        lv_obj_set_style_bg_color(rw.light_btn, lv_color_hex(0x232B3A), 0);
+        lv_obj_add_event_cb(rw.light_btn, &TouchUi::OnRoomControlClickStatic, LV_EVENT_CLICKED,
+                            reinterpret_cast<void*>(light_tag));
+        rw.light_lbl = lv_label_create(rw.light_btn);
+        lv_label_set_text(rw.light_lbl, LV_SYMBOL_CHARGE " Light\nOFF");
+        lv_obj_set_style_text_align(rw.light_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(rw.light_lbl);
+
+        intptr_t fan_tag = (i << 8) | 2;
+        rw.fan_btn = lv_button_create(rw.card);
+        lv_obj_set_width(rw.fan_btn, LV_PCT(100));
+        lv_obj_set_flex_grow(rw.fan_btn, 1);
+        lv_obj_set_style_radius(rw.fan_btn, 8, 0);
+        lv_obj_set_style_shadow_width(rw.fan_btn, 0, 0);
+        lv_obj_set_style_bg_color(rw.fan_btn, lv_color_hex(0x232B3A), 0);
+        lv_obj_add_event_cb(rw.fan_btn, &TouchUi::OnRoomControlClickStatic, LV_EVENT_CLICKED,
+                            reinterpret_cast<void*>(fan_tag));
+        rw.fan_lbl = lv_label_create(rw.fan_btn);
+        lv_label_set_text(rw.fan_lbl, LV_SYMBOL_REFRESH " Fan\nOFF");
+        lv_obj_set_style_text_align(rw.fan_lbl, LV_TEXT_ALIGN_CENTER, 0);
+        lv_obj_center(rw.fan_lbl);
+    }
+
+    home_status_lbl_ = lv_label_create(home_panel_);
+    lv_obj_set_width(home_status_lbl_, LV_PCT(100));
+    lv_label_set_text(home_status_lbl_, "Tap Light or Fan to control");
+    lv_obj_set_style_text_color(home_status_lbl_, lv_color_hex(0x94A3B8), 0);
+
+    RefreshHomePanel();
+}
+
+void TouchUi::DestroyHomePanel() {
+    if (home_panel_ != nullptr) {
+        lv_obj_delete(home_panel_);
+        home_panel_ = nullptr;
+        home_gw_badge_ = nullptr;
+        home_status_lbl_ = nullptr;
+        for (int i = 0; i < 2; ++i) {
+            room_widgets_[i] = {};
+        }
+    }
 }
 
 void TouchUi::CreateSettingsPanel() {
@@ -264,6 +417,8 @@ void TouchUi::SelectTab(int tab) {
     }
 
     if (active_tab_ == 1) {
+        DestroyHomePanel();
+    } else if (active_tab_ == 2) {
         DestroySettingsPanel();
     }
 
@@ -288,6 +443,8 @@ void TouchUi::SelectTab(int tab) {
     }
 
     if (tab == 1) {
+        CreateHomePanel();
+    } else if (tab == 2) {
         CreateSettingsPanel();
     }
 }
@@ -320,8 +477,73 @@ void TouchUi::RefreshVoiceBar() {
     lv_obj_set_style_bg_color(auto_btn_, lv_color_hex(color), 0);
 }
 
+void TouchUi::RefreshHomePanel() {
+    if (home_panel_ == nullptr || active_tab_ != 1) {
+        return;
+    }
+
+    HomeSnapshot snap = GatewayClient::GetInstance().GetSnapshot();
+    if (home_gw_badge_ != nullptr) {
+        lv_label_set_text(home_gw_badge_, snap.gateway_online ? "GW Online" : "GW Offline");
+        lv_obj_set_style_bg_color(home_gw_badge_,
+                                  lv_color_hex(snap.gateway_online ? 0x15803D : 0x991B1B), 0);
+    }
+
+    const HomeRoomState* rooms[2] = {&snap.floor1, &snap.floor2};
+    for (int i = 0; i < 2; ++i) {
+        const HomeRoomState& r = *rooms[i];
+        RoomWidgets& rw = room_widgets_[i];
+        if (rw.card == nullptr) {
+            continue;
+        }
+        lv_obj_set_style_border_color(rw.card, lv_color_hex(r.light_on ? 0xF59E0B : 0x283244), 0);
+        lv_obj_set_style_bg_color(rw.card, lv_color_hex(r.light_on ? 0x262112 : 0x161D29), 0);
+        if (rw.online_dot != nullptr) {
+            lv_obj_set_style_bg_color(rw.online_dot,
+                                      lv_color_hex(r.online ? 0x22C55E : 0xEF4444), 0);
+        }
+        if (rw.sensor_lbl != nullptr) {
+            char tbuf[16] = "--.-C";
+            char hbuf[16] = "--%";
+            char lbuf[20] = "";
+            if (r.has_temp) {
+                std::snprintf(tbuf, sizeof(tbuf), "%.1fC", r.temperature);
+            }
+            if (r.has_hum) {
+                std::snprintf(hbuf, sizeof(hbuf), "%.0f%%", r.humidity);
+            }
+            if (r.has_lux) {
+                std::snprintf(lbuf, sizeof(lbuf), "\n%.0f lx", r.illuminance);
+            }
+            char sbuf[64];
+            std::snprintf(sbuf, sizeof(sbuf), "%s %s%s", tbuf, hbuf, lbuf);
+            lv_label_set_text(rw.sensor_lbl, sbuf);
+        }
+        if (rw.light_btn != nullptr && rw.light_lbl != nullptr) {
+            lv_obj_set_style_bg_color(rw.light_btn,
+                                      lv_color_hex(r.light_on ? 0xD97706 : 0x232B3A), 0);
+            lv_label_set_text(rw.light_lbl, r.light_on ? LV_SYMBOL_CHARGE " Light\nON" : LV_SYMBOL_CHARGE " Light\nOFF");
+        }
+        if (rw.fan_btn != nullptr && rw.fan_lbl != nullptr) {
+            lv_obj_set_style_bg_color(rw.fan_btn,
+                                      lv_color_hex(r.fan_on ? 0x0284C7 : 0x232B3A), 0);
+            lv_label_set_text(rw.fan_lbl, r.fan_on ? LV_SYMBOL_REFRESH " Fan\nON" : LV_SYMBOL_REFRESH " Fan\nOFF");
+        }
+    }
+
+    if (home_status_lbl_ != nullptr) {
+        if (!snap.gateway_online) {
+            lv_label_set_text(home_status_lbl_, "Waiting for Gateway :8090...");
+        } else if (snap.coreiot_connected) {
+            lv_label_set_text(home_status_lbl_, "CoreIOT synced | Tap to toggle");
+        } else {
+            lv_label_set_text(home_status_lbl_, "LAN mode | Tap to toggle");
+        }
+    }
+}
+
 void TouchUi::RefreshSettingsPanel() {
-    if (settings_panel_ == nullptr || active_tab_ != 1) {
+    if (settings_panel_ == nullptr || active_tab_ != 2) {
         return;
     }
 
@@ -398,6 +620,20 @@ void TouchUi::RefreshSettingsPanel() {
 void TouchUi::OnTabClickStatic(lv_event_t* e) {
     int tab = static_cast<int>(reinterpret_cast<intptr_t>(lv_event_get_user_data(e)));
     GetInstance().SelectTab(tab);
+}
+
+void TouchUi::OnRoomControlClickStatic(lv_event_t* e) {
+    intptr_t tag = reinterpret_cast<intptr_t>(lv_event_get_user_data(e));
+    int room_idx = static_cast<int>((tag >> 8) & 0xFF);
+    int relay = static_cast<int>(tag & 0xFF);
+    const char* topic = (room_idx == 0) ? "floor1" : "floor2";
+
+    HomeSnapshot snap = GatewayClient::GetInstance().GetSnapshot();
+    const HomeRoomState& room = (room_idx == 0) ? snap.floor1 : snap.floor2;
+    bool cur = (relay == 1) ? room.light_on : room.fan_on;
+
+    GatewayClient::GetInstance().ControlRelayAsync(topic, relay, !cur);
+    GetInstance().RefreshHomePanel();
 }
 
 void TouchUi::OnAutoVoiceClickStatic(lv_event_t* e) {
@@ -489,6 +725,8 @@ void TouchUi::OnRefreshTimerStatic(lv_timer_t* timer) {
     if (self->active_tab_ == 0) {
         self->RefreshVoiceBar();
     } else if (self->active_tab_ == 1) {
+        self->RefreshHomePanel();
+    } else if (self->active_tab_ == 2) {
         self->RefreshSettingsPanel();
     }
 }

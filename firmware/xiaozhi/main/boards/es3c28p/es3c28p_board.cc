@@ -5,6 +5,7 @@
 #include "button.h"
 #include "config.h"
 #include "led/single_led.h"
+#include "gateway_client.h"
 #include "local_web_server.h"
 #include "mcp_server.h"
 #include "touch_ui.h"
@@ -243,6 +244,7 @@ public:
         WifiBoard::StartNetwork();
         if (!wifi_config_mode_) {
             WifiBoard::SetPowerSaveMode(false);
+            GatewayClient::GetInstance().Start();
             LocalWebServer::GetInstance().Start();
         }
     }

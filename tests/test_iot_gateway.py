@@ -1,5 +1,6 @@
 """Unit tests for standalone Local IoT Gateway (T08, T10, T14, T15)."""
 
+import hashlib
 import importlib.util
 import json
 from pathlib import Path
@@ -58,16 +59,26 @@ class TestIoTGateway(unittest.TestCase):
         self.assertEqual(normalize_tasmota_version("16.0.1(tasmota)"), "16.0.1")
 
     def test_rpc_resolution(self) -> None:
-        cfg = {"floor": 1, "relays": ["porchLightOn", "livingRoomLampOn", "livingRoomFanOn"]}
+        cfg = {"floor": 1, "relays": ["livingRoomLampOn", "livingRoomFanOn"]}
         app_map = self.gw.appliance_map
 
         self.assertEqual(
             resolve_rpc_command("setAppliancePower", {"target": {"areaId": "living_room", "applianceId": "ceiling_fan"}, "state": True}, cfg, app_map),
-            ("power", 3, "ON"),
+            ("power", 2, "ON"),
         )
         self.assertEqual(resolve_rpc_command("setPower2", False, cfg, app_map), ("power", 2, "OFF"))
-        self.assertEqual(resolve_rpc_command("setLivingRoomLampOn", True, cfg, app_map), ("power", 2, "ON"))
+        self.assertEqual(resolve_rpc_command("setLivingRoomLampOn", True, cfg, app_map), ("power", 1, "ON"))
         self.assertEqual(resolve_rpc_command("getState", None, cfg, app_map), ("get_state", None, None))
+
+        cfg_floor2 = {"floor": 2, "relays": ["bedroom2LightOn", "bedroom2FanOn"]}
+        self.assertEqual(
+            resolve_rpc_command("setAppliancePower", {"target": {"areaId": "bedroom", "applianceId": "ceiling_light"}, "state": True}, cfg_floor2, app_map),
+            ("power", 1, "ON"),
+        )
+        self.assertEqual(
+            resolve_rpc_command("setAppliancePower", {"target": {"areaId": "bedroom", "applianceId": "ceiling_fan"}, "state": False}, cfg_floor2, app_map),
+            ("power", 2, "OFF"),
+        )
 
     def test_mqtt_ingest_and_ota_completion(self) -> None:
         self.gw.coreiot_connected = True
@@ -108,6 +119,90 @@ class TestIoTGateway(unittest.TestCase):
                 for t, p in self.published_coreiot
             )
         )
+
+    def test_coreiot_ota_stages_without_auto_flash_and_manual_flash(self) -> None:
+        fake_bin = b"TASMOTA_TEST_BIN_" * 20
+        sha = hashlib.sha256(fake_bin).hexdigest()
+        self.gw.tb_host = "https://app.coreiot.io"
+        self.gw.tb_api_key = "test_key"
+        self.gw.coreiot_connected = True
+        self.gw._download_coreiot_firmware = lambda device_name, title, version: fake_bin
+        self.gw.nodes["floor2"].fw_version = "16.0.0"
+
+        staged_file = self.gw.ota_cache_dir / "tasmota32s3-gateway-16.0.9.bin"
+        if staged_file.exists():
+            staged_file.unlink()
+
+        self.gw._run_ota_workflow("floor2", "tasmota32s3-gateway", "16.0.9", sha, "SHA256", auto_flash=False)
+        node = self.gw.nodes["floor2"]
+        self.assertEqual(node.ota_state, "VERIFIED")
+        self.assertTrue(staged_file.is_file())
+        self.assertEqual(self.published_local, [])
+        self.assertTrue(any(p["version"] == "16.0.9" for p in self.gw.list_local_ota_packages()))
+
+        res = self.gw.trigger_ota_via_coreiot_or_local("floor2", "tasmota32s3-gateway", "16.0.9")
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["mode"], "gateway")
+        self.assertEqual(node.ota_state, "UPDATING")
+        self.assertTrue(any(t == "cmnd/floor2/Backlog" and "Upgrade 1" in p for t, p in self.published_local))
+        staged_file.unlink(missing_ok=True)
+
+    def test_sync_coreiot_ota_packages_downloads_new_firmware(self) -> None:
+        from unittest.mock import patch
+
+        fake_bin = b"NEW_COREIOT_FW_" * 16
+        sha = hashlib.sha256(fake_bin).hexdigest()
+        self.gw.tb_host = "https://app.coreiot.io"
+        self.gw.tb_api_key = "test_key"
+
+        dest_file = self.gw.ota_cache_dir / "tasmota32s3-gateway-16.0.10.bin"
+        dest_file.unlink(missing_ok=True)
+
+        class FakeResp:
+            def __init__(self, json_data=None, content=b""):
+                self._json = json_data
+                self.content = content
+
+            def raise_for_status(self):
+                return None
+
+            def json(self):
+                return self._json
+
+        class FakeClient:
+            def __init__(self, *a, **kw):
+                pass
+
+            def __enter__(self):
+                return self
+
+            def __exit__(self, *a):
+                return False
+
+            def get(self, url, **kw):
+                if "/api/otaPackages" in url:
+                    return FakeResp({
+                        "data": [
+                            {
+                                "id": {"id": "pkg-1"},
+                                "type": "FIRMWARE",
+                                "hasData": True,
+                                "title": "tasmota32s3-gateway",
+                                "version": "16.0.10",
+                                "checksum": sha,
+                                "checksumAlgorithm": "SHA256",
+                            }
+                        ]
+                    })
+                return FakeResp(content=fake_bin)
+
+        with patch("iot_gateway.core.httpx.Client", FakeClient):
+            synced = self.gw.sync_coreiot_ota_packages()
+
+        self.assertEqual(synced, 1)
+        self.assertTrue(dest_file.is_file())
+        self.assertTrue(any(p["version"] == "16.0.10" for p in self.gw.list_local_ota_packages()))
+        dest_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

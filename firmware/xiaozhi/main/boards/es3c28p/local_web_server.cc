@@ -3,6 +3,7 @@
 #include "audio_codec.h"
 #include "backlight.h"
 #include "board.h"
+#include "gateway_client.h"
 
 #include <cJSON.h>
 #include <esp_heap_caps.h>
@@ -127,10 +128,81 @@ esp_err_t HandleState(httpd_req_t* req) {
     cJSON_AddNumberToObject(root, "volume", volume);
     cJSON_AddNumberToObject(root, "brightness", brightness);
     cJSON_AddNumberToObject(root, "sram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_INTERNAL) / 1024));
+    cJSON_AddNumberToObject(root, "sram_total_kb", static_cast<double>(heap_caps_get_total_size(MALLOC_CAP_INTERNAL) / 1024));
     cJSON_AddNumberToObject(root, "sram_min_kb", static_cast<double>(heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL) / 1024));
     cJSON_AddNumberToObject(root, "psram_free_kb", static_cast<double>(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) / 1024));
+    cJSON_AddNumberToObject(root, "psram_total_kb", static_cast<double>(heap_caps_get_total_size(MALLOC_CAP_SPIRAM) / 1024));
 
     return SendJsonResponse(req, root);
+}
+
+void AddRoomJson(cJSON* parent, const char* key, const HomeRoomState& r) {
+    cJSON* obj = cJSON_AddObjectToObject(parent, key);
+    cJSON_AddBoolToObject(obj, "online", r.online);
+    if (r.has_temp) cJSON_AddNumberToObject(obj, "temperature", std::round(r.temperature * 10.0) / 10.0);
+    if (r.has_hum) cJSON_AddNumberToObject(obj, "humidity", std::round(r.humidity * 10.0) / 10.0);
+    if (r.has_lux) cJSON_AddNumberToObject(obj, "illuminance", std::round(r.illuminance * 10.0) / 10.0);
+    cJSON_AddBoolToObject(obj, "light_on", r.light_on);
+    cJSON_AddBoolToObject(obj, "fan_on", r.fan_on);
+}
+
+esp_err_t SendHomeSnapshot(httpd_req_t* req, const HomeSnapshot& snap, bool ok = true) {
+    cJSON* root = cJSON_CreateObject();
+    if (root == nullptr) {
+        httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "oom");
+        return ESP_FAIL;
+    }
+    cJSON_AddBoolToObject(root, "ok", ok);
+    cJSON_AddBoolToObject(root, "gateway_online", snap.gateway_online);
+    cJSON_AddBoolToObject(root, "mosquitto_connected", snap.mosquitto_connected);
+    cJSON_AddBoolToObject(root, "coreiot_connected", snap.coreiot_connected);
+    AddRoomJson(root, "floor1", snap.floor1);
+    AddRoomJson(root, "floor2", snap.floor2);
+    return SendJsonResponse(req, root);
+}
+
+esp_err_t HandleHome(httpd_req_t* req) {
+    return SendHomeSnapshot(req, GatewayClient::GetInstance().GetSnapshot());
+}
+
+esp_err_t HandleHomeControl(httpd_req_t* req) {
+    if (req->content_len <= 0 || req->content_len > 256) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid content length");
+        return ESP_FAIL;
+    }
+    char body[257] = {};
+    int received = 0;
+    while (received < req->content_len) {
+        int r = httpd_req_recv(req, body + received, req->content_len - received);
+        if (r <= 0) {
+            if (r == HTTPD_SOCK_ERR_TIMEOUT) continue;
+            httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "read failed");
+            return ESP_FAIL;
+        }
+        received += r;
+    }
+    body[received] = '\0';
+
+    cJSON* req_json = cJSON_Parse(body);
+    if (req_json == nullptr) {
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "invalid json");
+        return ESP_FAIL;
+    }
+    const cJSON* topic_item = cJSON_GetObjectItemCaseSensitive(req_json, "topic");
+    const cJSON* relay_item = cJSON_GetObjectItemCaseSensitive(req_json, "relay");
+    const cJSON* state_item = cJSON_GetObjectItemCaseSensitive(req_json, "state");
+    if (!cJSON_IsString(topic_item) || topic_item->valuestring == nullptr || !cJSON_IsNumber(relay_item) || !cJSON_IsBool(state_item)) {
+        cJSON_Delete(req_json);
+        httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "specify topic, relay, state");
+        return ESP_FAIL;
+    }
+    std::string topic = topic_item->valuestring;
+    int relay = relay_item->valueint;
+    bool state = cJSON_IsTrue(state_item);
+    cJSON_Delete(req_json);
+
+    bool ok = GatewayClient::GetInstance().ControlRelay(topic.c_str(), relay, state);
+    return SendHomeSnapshot(req, GatewayClient::GetInstance().GetSnapshot(), ok);
 }
 
 esp_err_t HandleControl(httpd_req_t* req) {
@@ -336,7 +408,7 @@ void LocalWebServer::Start() {
 
     httpd_config_t config = HTTPD_DEFAULT_CONFIG();
     config.server_port = 80;
-    config.max_open_sockets = 4;
+    config.max_open_sockets = 6;
     config.lru_purge_enable = true;
     config.stack_size = 6144;
     config.task_priority = 2;
@@ -350,11 +422,15 @@ void LocalWebServer::Start() {
     httpd_uri_t state_uri = {.uri = "/api/state", .method = HTTP_GET, .handler = HandleState, .user_ctx = nullptr};
     httpd_uri_t control_uri = {.uri = "/api/control", .method = HTTP_POST, .handler = HandleControl, .user_ctx = nullptr};
     httpd_uri_t bench_uri = {.uri = "/api/bench", .method = HTTP_GET, .handler = HandleBench, .user_ctx = nullptr};
+    httpd_uri_t home_uri = {.uri = "/api/home", .method = HTTP_GET, .handler = HandleHome, .user_ctx = nullptr};
+    httpd_uri_t home_ctrl_uri = {.uri = "/api/home/control", .method = HTTP_POST, .handler = HandleHomeControl, .user_ctx = nullptr};
 
     httpd_register_uri_handler(g_httpd, &root_uri);
     httpd_register_uri_handler(g_httpd, &state_uri);
     httpd_register_uri_handler(g_httpd, &control_uri);
     httpd_register_uri_handler(g_httpd, &bench_uri);
+    httpd_register_uri_handler(g_httpd, &home_uri);
+    httpd_register_uri_handler(g_httpd, &home_ctrl_uri);
 
-    ESP_LOGI(TAG, "LocalWebServer ready on port 80 (/, /api/state, /api/control, /api/bench)");
+    ESP_LOGI(TAG, "LocalWebServer ready on port 80 (/, /api/state, /api/control, /api/bench, /api/home)");
 }
