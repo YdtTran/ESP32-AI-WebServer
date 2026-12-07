@@ -11,12 +11,6 @@ import time
 from .virtual_tasmota import mqtt_topic
 
 
-def _power_key(command):
-    if isinstance(command, str) and (command == 'POWER' or (command.startswith('POWER') and command[5:].isdigit())):
-        return command
-    return None
-
-
 def device_capabilities(device):
     """Build or return an explicit rpcCapabilities contract for a configured device."""
     explicit = device.get('rpcCapabilities')
@@ -63,7 +57,7 @@ class TasmotaBridge:
         self.journal = str(journal) if journal else None
         self.lock = threading.RLock()
         self.states = {topic: {'online': False, 'blocked': False, 'pending': None,
-                               'queue': deque(), 'seen': OrderedDict(), 'power': {}} for topic in devices}
+                               'queue': deque(), 'seen': OrderedDict(), 'power': None} for topic in devices}
         self.by_name = {device['name']: topic for topic, device in devices.items()}
         if len(self.by_name) != len(devices):
             raise ValueError('ThingsBoard device names must be unique')
@@ -110,22 +104,19 @@ class TasmotaBridge:
         return device_capabilities(self.devices[topic])
 
     def observe_state(self, topic, payload):
-        if not isinstance(payload, dict):
+        if not isinstance(payload, dict) or payload.get('POWER') not in ('ON', 'OFF'):
             return
         with self.lock:
             state = self.states.get(topic)
             if state is not None and state['pending'] is None:
-                for key, value in payload.items():
-                    power_key = _power_key(key)
-                    if power_key and value in ('ON', 'OFF'):
-                        state['power'][power_key] = value
+                state['power'] = payload['POWER']
 
     def set_online(self, topic, online):
         with self.lock:
             state = self.states[topic]
             state['online'] = online
             if not online:
-                state['power'].clear()
+                state['power'] = None
                 self._fail_pending(topic, 'Device disconnected; command outcome is unknown')
 
     def request(self, message):
@@ -185,15 +176,14 @@ class TasmotaBridge:
             return
         request = state['queue'].popleft()
         request['deadline'] = self.clock() + self.timeout
-        power_key = _power_key(request['command'])
-        if power_key:
+        if request['command'] == 'POWER':
             cmd = str(request['payload']).strip().upper()
             if cmd in ('ON', '1', 'TRUE'):
                 request['expected'] = 'ON'
             elif cmd in ('OFF', '0', 'FALSE'):
                 request['expected'] = 'OFF'
-            elif cmd in ('TOGGLE', '2') and state['power'].get(power_key) in ('ON', 'OFF'):
-                request['expected'] = 'OFF' if state['power'][power_key] == 'ON' else 'ON'
+            elif cmd in ('TOGGLE', '2') and state.get('power') in ('ON', 'OFF'):
+                request['expected'] = 'OFF' if state['power'] == 'ON' else 'ON'
             else:
                 request['expected'] = None
         state['pending'] = request
@@ -207,10 +197,8 @@ class TasmotaBridge:
             if not isinstance(result, dict):
                 return
             if state['pending'] is None:
-                for key, value in result.items():
-                    power_key = _power_key(key)
-                    if power_key and value in ('ON', 'OFF'):
-                        state['power'][power_key] = value
+                if result.get('POWER') in ('ON', 'OFF'):
+                    state['power'] = result['POWER']
                 return
             request = state['pending']
             if self.clock() >= request['deadline']:
@@ -220,10 +208,8 @@ class TasmotaBridge:
                 return
             if request.get('expected') is not None and result.get(request['command']) != request['expected']:
                 return
-            for key, value in result.items():
-                power_key = _power_key(key)
-                if power_key and value in ('ON', 'OFF'):
-                    state['power'][power_key] = value
+            if result.get('POWER') in ('ON', 'OFF'):
+                state['power'] = result['POWER']
             state['pending'] = None
             self._reply(topic, request['id'], result)
             self._start_next(topic)

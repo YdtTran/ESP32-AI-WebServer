@@ -373,14 +373,6 @@ explicit contract in the device configuration. MCP reads the published
 attribute. The sample configuration maps `setPower` with
 `{"state":true}` or `{"state":false}` to `POWER` and generates this schema.
 
-For a YOLO UNO running the custom Tasmota build, use the
-[`tools/yolo-uno-tasmota-bridge.example.json`](../tools/yolo-uno-tasmota-bridge.example.json)
-configuration and set the device's Tasmota `Topic` to `yolo-uno` (or update the
-config key to match its current topic). It declares boolean `setLed1` and
-`setLed2` RPC methods, which the bridge translates to Tasmota `POWER1` and
-`POWER2` respectively. CoreIoT can invoke either method with
-`{"state":true}` or `{"state":false}`.
-
 ```json
 {"methods":{"setPower":{"description":"setPower via Tasmota POWER","params":{"type":"object","properties":{"state":{"type":"boolean"}},"required":["state"],"additionalProperties":false}}}}
 ```
@@ -388,8 +380,7 @@ config key to match its current topic). It declares boolean `setLed1` and
 ### Request correlation and recovery
 
 The bridge serializes commands per device and correlates each ThingsBoard request
-with the next matching Tasmota `RESULT`, including channel-specific `POWER1` and
-`POWER2` responses. Tasmota responses have no request ID, so
+with the next matching Tasmota `RESULT`. Tasmota responses have no request ID, so
 the bridge must be the only command publisher for those devices. A timeout, a
 disconnect with a command in flight, or a restart with outstanding commands
 quarantines the device in the persistent bridge volume. Verify the relay state
