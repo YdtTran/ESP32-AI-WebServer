@@ -14,6 +14,8 @@ class TasmotaBridgeTests(unittest.TestCase):
         self.bridge = TasmotaBridge(
             {'relay-a': {'name': 'Relay A', 'methods': {
                 'setPower': {'command': 'POWER', 'values': {'true': 'ON', 'false': 'OFF'}},
+                'setLed1': {'command': 'POWER1', 'parameter': 'state', 'values': {'true': 'ON', 'false': 'OFF'}},
+                'setLed2': {'command': 'POWER2', 'parameter': 'state', 'values': {'true': 'ON', 'false': 'OFF'}},
                 'toggle': {'command': 'POWER', 'payload': 'TOGGLE'},
             }}},
             lambda topic, payload: self.sent.append((topic, payload)),
@@ -35,6 +37,29 @@ class TasmotaBridgeTests(unittest.TestCase):
         self.assertEqual(self.sent[-1], ('cmnd/relay-a/POWER', 'OFF'))
         self.bridge.result('relay-a', {'POWER': 'OFF'})
         self.assertEqual(self.replies[-1]['id'], 2)
+
+    def test_led_rpc_channels_publish_and_correlate_independently(self):
+        self.request(1, 'setLed1', {'state': True})
+        self.assertEqual(self.sent[-1], ('cmnd/relay-a/POWER1', 'ON'))
+        self.bridge.result('relay-a', {'POWER1': 'OFF'})
+        self.assertEqual(self.replies, [])
+        self.bridge.result('relay-a', {'POWER1': 'ON'})
+        self.assertEqual(self.replies[-1], {'device': 'Relay A', 'id': 1, 'data': {'POWER1': 'ON'}})
+
+        self.request(2, 'setLed2', {'state': False})
+        self.assertEqual(self.sent[-1], ('cmnd/relay-a/POWER2', 'OFF'))
+        self.bridge.result('relay-a', {'POWER2': 'ON'})
+        self.assertEqual(len(self.replies), 1)
+        self.bridge.result('relay-a', {'POWER2': 'OFF'})
+        self.assertEqual(self.replies[-1], {'device': 'Relay A', 'id': 2, 'data': {'POWER2': 'OFF'}})
+
+    def test_yolo_uno_config_declares_boolean_led_rpcs(self):
+        path = Path(__file__).resolve().parents[1] / 'tools/yolo-uno-tasmota-bridge.example.json'
+        config = json.loads(path.read_text())
+        capabilities = device_capabilities(config['devices']['yolo-uno'])['methods']
+        self.assertEqual(set(capabilities), {'setLed1', 'setLed2'})
+        for method in capabilities.values():
+            self.assertEqual(method['params']['properties']['state']['type'], 'boolean')
 
     def test_timeout_blocks_late_response_from_being_used_by_next_request(self):
         self.request(1)

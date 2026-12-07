@@ -1,0 +1,22 @@
+{
+  "devices": {
+    "yolo-uno": {
+      "name": "YOLO UNO",
+      "type": "default",
+      "methods": {
+        "setLed1": {
+          "description": "Set YOLO UNO Grove LED 1",
+          "command": "POWER1",
+          "parameter": "state",
+          "values": {"true": "ON", "false": "OFF"}
+        },
+        "setLed2": {
+          "description": "Set YOLO UNO Grove LED 2",
+          "command": "POWER2",
+          "parameter": "state",
+          "values": {"true": "ON", "false": "OFF"}
+        }
+      }
+    }
+  }
+}
